@@ -1,0 +1,115 @@
+# CI: mtr built and tested on Linux, and built for Windows with
+# clang-retro's toolchain (Windows 95 with picolibc, 98, XP and 7 x64).
+# The Windows 7 x64 build runs its tests in Wine.  The Windows 98 and 95
+# builds have their imports checked against those systems.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Packages
+        run: sudo apt-get update -q && sudo apt-get install -y -q cmake ninja-build
+
+      - name: Build
+        run: |
+          cmake -B build -G Ninja -DMTR_WERROR=ON
+          cmake --build build
+
+      - name: Tests
+        run: ctest --test-dir build --output-on-failure
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: mtr-linux-x86_64
+          path: build/mtr
+          retention-days: 30
+
+  windows:
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: win7-x64
+            artifact: mtr-windows-x86_64
+            tests: true
+          - target: winxp
+            artifact: mtr-windows-xp-x86
+            tests: false
+          - target: win98
+            artifact: mtr-windows-98-x86
+            tests: false
+          - target: win32-picolibc
+            artifact: mtr-windows-95-x86
+            tests: false
+    env:
+      WINEDEBUG: -all
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Packages
+        run: sudo apt-get update -q && sudo apt-get install -y -q cmake ninja-build wine wine64
+
+      # clang-retro's toolchain package (the nightly), unpacked to
+      # $CLANG_RETRO.  The action is pinned to a commit of dos-sdk's main,
+      # the same commit as in D-Modem's CI.
+      - uses: clang-retro/dos-sdk/.github/actions/setup-toolchain@73caa2d7bb4cf255188f0b4f952cdc3fdf4afa90 # main
+
+      - name: Configure
+        run: |
+          cmake -B build-win -G Ninja -DMTR_WERROR=ON \
+            -DCMAKE_TOOLCHAIN_FILE=$PWD/cmake/clang-retro.cmake \
+            -DCLANG_RETRO_CONFIG=${{ matrix.target }}
+
+      - name: Build
+        run: cmake --build build-win
+
+      # (Windows 98 SE: no W functions; NT 4.0 refuses only the 9x
+      # subsystem version 4.10)
+      - name: Imports (98 SE, NT 4.0)
+        if: matrix.target == 'win98'
+        run: |
+          check=$(find "$CLANG_RETRO/share" -name check-imports.py | head -1)
+          [ -n "$check" ] || { echo "no check-imports.py in $CLANG_RETRO"; exit 1; }
+          python3 $check build-win/mtr.exe
+          out=$(python3 $check --nt 4.0 build-win/mtr.exe || true)
+          echo "$out"
+          if echo "$out" | grep "error:" | grep -v "subsystem version"; then
+            exit 1
+          fi
+
+      # (Windows 95 and NT 4.0: picolibc, no msvcrt.dll)
+      - name: Imports (95, NT 4.0)
+        if: matrix.target == 'win32-picolibc'
+        run: |
+          check=$(find "$CLANG_RETRO/share" -name check-imports.py | head -1)
+          [ -n "$check" ] || { echo "no check-imports.py in $CLANG_RETRO"; exit 1; }
+          python3 $check build-win/mtr.exe
+          python3 $check --nt 4.0 build-win/mtr.exe
+          if $CLANG_RETRO/bin/llvm-objdump -p build-win/mtr.exe |
+              grep -i "DLL Name: msvcrt"; then
+            exit 1
+          fi
+
+      - name: Tests (Wine)
+        if: matrix.tests
+        run: |
+          wineboot --init && wineserver -w
+          cd build-win && timeout 600 wine mtr_tests.exe
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ matrix.artifact }}
+          path: build-win/mtr.exe
+          retention-days: 30

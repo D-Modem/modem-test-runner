@@ -1,0 +1,22 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright (C) 2026 D-Modem Authors
+//
+// defaults.cpp - the built-in profiles and matrix.  CMake makes this
+// file from data/profiles.json and data/matrix.json.
+#include "files.h"
+
+namespace mtr {
+
+// The built-in profiles (data/profiles.json).
+const char *default_profiles()
+{
+	return R"MTRJSON(@MTR_PROFILES@)MTRJSON";
+}
+
+// The built-in test matrix (data/matrix.json).
+const char *default_matrix()
+{
+	return R"MTRJSON(@MTR_MATRIX@)MTRJSON";
+}
+
+} // namespace mtr
