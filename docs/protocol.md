@@ -16,9 +16,9 @@ refer to [How to test D-Modem against a physical modem](usage.md).
 | `data/matrix.json` | The default test cases. It is built into `mtr`. |
 | `tests/` | The tests, with two fake modems. |
 
-The protocol is the same as the protocol of the Python harness of
-D-Modem (`tools/hwtest/` in the D-Modem repository). Thus, `mtr run`
-can use the Python agent, and the Python runner can use `mtr agent`.
+The Python version in `python/` uses the same protocol (refer to
+[The Python version](python.md)). Thus, `mtr run` can use the Python
+agent, and the Python runner can use `mtr agent`.
 
 ## Ports
 
@@ -220,5 +220,5 @@ dmodemd programs on SIP on one machine (the `dmodem-client` profile,
 | `v34-dm-calls` | V34 | 33600 | 33600 |
 | `v32bis-hw-calls` | V32B | 14400 | 14400 |
 
-The Python runner of D-Modem also passed `v32bis-hw-calls` with
+The Python runner also passed `v32bis-hw-calls` with
 `mtr agent`.

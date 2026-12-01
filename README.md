@@ -13,6 +13,10 @@ the modem. For each modulation (V.92, V.90, K56flex, V.34, V.32bis,
 V.22bis and V.21), `mtr run` makes a call in the two directions, sends
 test data, reads the call statistics and writes a report.
 
+A Python version of the two ends is in `python/` (refer to
+[docs/python.md](docs/python.md)). It uses the same protocol, so you can
+mix the two versions.
+
 For the setup and the procedure, refer to [docs/usage.md](docs/usage.md).
 For the build, refer to [docs/building.md](docs/building.md). For the
 protocol and the file formats, refer to [docs/protocol.md](docs/protocol.md).

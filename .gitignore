@@ -2,3 +2,4 @@ build/
 build-*/
 mtr-*/
 test-out-*/
+__pycache__/

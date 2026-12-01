@@ -72,4 +72,11 @@ if(MTR_TESTS)
 	add_test(NAME mtr_tests COMMAND mtr_tests)
 	set_tests_properties(mtr_tests PROPERTIES TIMEOUT 300)
 	add_test(NAME mtr_usage COMMAND mtr run --list)
+	# the Python version (python/), on the host only
+	find_package(Python3 COMPONENTS Interpreter QUIET)
+	if(Python3_Interpreter_FOUND AND NOT CMAKE_CROSSCOMPILING)
+		add_test(NAME python_tests COMMAND ${Python3_EXECUTABLE}
+			${PROJECT_SOURCE_DIR}/python/test_hwtest.py)
+		set_tests_properties(python_tests PROPERTIES TIMEOUT 300)
+	endif()
 endif()

@@ -1,4 +1,4 @@
-# CI: mtr built and tested on Linux, and built for Windows with
+# CI: mtr built and tested on Linux (with the Python version's tests), and built for Windows with
 # clang-retro's toolchain (Windows 95 with picolibc, 98, XP and 7 x64).
 # The Windows 7 x64 build runs its tests in Wine.  The Windows 98 and 95
 # builds have their imports checked against those systems.
@@ -19,7 +19,7 @@ jobs:
       - uses: actions/checkout@v6
 
       - name: Packages
-        run: sudo apt-get update -q && sudo apt-get install -y -q cmake ninja-build
+        run: sudo apt-get update -q && sudo apt-get install -y -q cmake ninja-build python3
 
       - name: Build
         run: |
