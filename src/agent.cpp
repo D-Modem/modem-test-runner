@@ -185,14 +185,25 @@ Json Agent::reply_to(const Json &req, bool authorized)
 }
 
 // Read requests from one client and send the replies.
-void Agent::serve_client(sock_t s, const std::string &peer)
+void Agent::serve_client(sock_t s, const std::string &peer,
+			 const std::atomic<bool> *stop)
 {
 	if (log_)
 		log_("# client " + peer);
 	bool authorized = token_.empty();
 	std::string buf, line;
 	try {
-		while (sock_read_line(s, buf, line)) {
+		while (true) {
+			// (with stop: wait in steps, so that a stop is seen)
+			bool stopped = false;
+			while (stop && buf.find('\n') == std::string::npos &&
+			       !sock_wait(s, 0.25))
+				if (*stop) {
+					stopped = true;
+					break;
+				}
+			if (stopped || !sock_read_line(s, buf, line))
+				break;
 			if (line.empty())
 				continue;
 			Json req, reply;
@@ -219,6 +230,27 @@ void Agent::serve_client(sock_t s, const std::string &peer)
 	sock_close(s);
 	if (log_)
 		log_("# client " + peer + " closed");
+}
+
+// Take the clients of the listen socket srv, one at a time.
+void Agent::serve(sock_t srv, const std::atomic<bool> &stop)
+{
+	while (!stop) {
+		if (!sock_wait(srv, 0.25))
+			continue;
+		std::string peer;
+		sock_t c;
+		try {
+			c = tcp_accept(srv, peer);
+		} catch (const std::exception &e) {
+			if (log_)
+				log_(std::string("# ") + e.what());
+			break;
+		}
+		serve_client(c, peer, &stop);
+	}
+	std::lock_guard<std::mutex> g(lock_);
+	close_modem();
 }
 
 // The "agent" command.
@@ -274,17 +306,8 @@ int agent_main(int argc, char **argv)
 		printf("mtr agent: warning: no --token, so each machine that "
 		       "can connect can operate the modem\n");
 	fflush(stdout);
-	while (true) {
-		std::string peer;
-		sock_t c;
-		try {
-			c = tcp_accept(srv, peer);
-		} catch (const std::exception &e) {
-			fprintf(stderr, "mtr agent: %s\n", e.what());
-			break;
-		}
-		agent.serve_client(c, peer);
-	}
+	std::atomic<bool> never{false};
+	agent.serve(srv, never);
 	sock_close(srv);
 	return 1;
 }

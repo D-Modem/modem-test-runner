@@ -590,6 +590,153 @@ Json load_json(const std::string &path, const char *builtin)
 
 } // namespace
 
+// The built-in or given profiles and matrix of cfg.
+void load_files(const RunConfig &cfg, Json &profiles, Json &matrix)
+{
+	profiles = load_json(cfg.profiles_path, default_profiles());
+	matrix = load_json(cfg.matrix_path, default_matrix());
+}
+
+// Check cfg against the selected cases and the profiles.
+std::string check_config(const RunConfig &cfg, const Json &profiles,
+			 const Json &cases)
+{
+	if (cfg.dmodem.empty() || cfg.agent.empty() == cfg.hw_port.empty())
+		return "give the D-Modem port, and the agent or the port of "
+		       "the physical modem";
+	if (!cfg.probe)
+		for (const auto &c : cases.items()) {
+			std::string caller = c.get("caller").as_string("hw");
+			if (caller == "hw" && cfg.settings.dial_dmodem.empty())
+				return "give the number that the physical modem "
+				       "dials (--dial-dmodem)";
+			if (caller != "hw" && cfg.settings.dial_hw.empty())
+				return "give the number or SIP URI that D-Modem "
+				       "dials (--dial-hw)";
+		}
+	for (const auto &p : {cfg.dmodem_profile, cfg.hw_profile})
+		if (!profiles.get(p).is_object())
+			return "no profile " + p;
+	return std::string();
+}
+
+// Run the selected cases of cfg (or the probe).
+int run_matrix(const RunConfig &cfg, const RunEvents &ev)
+{
+	auto say = [&](const std::string &t) {
+		if (ev.log)
+			ev.log(t);
+	};
+	Json profiles, matrix;
+	try {
+		load_files(cfg, profiles, matrix);
+	} catch (const std::exception &e) {
+		say(std::string("error: ") + e.what());
+		return 2;
+	}
+	Json cases = select_cases(matrix, cfg.cases, cfg.modes);
+	std::string bad = check_config(cfg, profiles, cases);
+	if (!bad.empty()) {
+		say("error: " + bad);
+		return 2;
+	}
+	std::unique_ptr<End> dm, hw;
+	try {
+		dm.reset(new LocalEnd(cfg.dmodem, "dmodem", ev.transcript));
+		if (!cfg.agent.empty())
+			hw.reset(new RemoteEnd(cfg.agent, "hw", cfg.token));
+		else
+			hw.reset(new LocalEnd(cfg.hw_port, "hw", ev.transcript));
+	} catch (const std::exception &e) {
+		say(std::string("error: ") + e.what());
+		return 1;
+	}
+	Runner runner(*dm, *hw, profiles.get(cfg.dmodem_profile),
+		      profiles.get(cfg.hw_profile), cfg.settings);
+
+	std::string out = cfg.out;
+	if (out.empty())
+		out = local_time("mtr-%Y%m%d-%H%M%S");
+	if (!make_dirs(out)) {
+		say("error: cannot make the folder " + out);
+		return 1;
+	}
+	Json meta = Json::object();
+	meta["date"] = local_time("%Y-%m-%d %H:%M:%S");
+	meta["program"] = std::string("modem-test-runner ") + MTR_VERSION;
+	meta["dmodem"] = cfg.dmodem;
+	meta["hw"] = cfg.agent.empty() ? cfg.hw_port : cfg.agent;
+	meta["hw_profile"] = cfg.hw_profile;
+
+	try {
+		if (cfg.probe) {
+			Json r = runner.probe();
+			write_file(path_join(out, "probe.json"), r.pretty());
+			for (const auto &m : r.members())
+				for (const auto &a : m.second.items()) {
+					std::string lines;
+					for (const auto &l : a.get("lines").items())
+						lines += (lines.empty() ? "" : " | ") +
+							 l.as_string();
+					say(m.first + " " + a.get("cmd").as_string() +
+					    ": " + lines + " " +
+					    a.get("final").as_string());
+				}
+			say("probe.json is in " + out);
+			return 0;
+		}
+		Json results = Json::array();
+		long repeat = cfg.repeat > 0 ? cfg.repeat : 1;
+		bool stopped = false;
+		for (const auto &c : cases.items()) {
+			for (long run = 1; run <= repeat; run++) {
+				if (ev.stop && ev.stop()) {
+					stopped = true;
+					break;
+				}
+				std::string name = c.get("name").as_string();
+				say(name + " run " + std::to_string(run) + " ...");
+				if (ev.case_start)
+					ev.case_start(c, int(run));
+				Json r = runner.run_case(c, int(run));
+				results.push(r);
+				char fn[256];
+				snprintf(fn, sizeof fn, "%s-%ld.log", name.c_str(),
+					 run);
+				write_transcripts(path_join(out, fn), *dm, *hw);
+				say("  " + r.get("verdict").as_string() + " " +
+				    r.get("reason").as_string());
+				if (ev.case_done)
+					ev.case_done(r);
+				Json all = Json::object();
+				all["meta"] = meta;
+				all["results"] = results;
+				write_file(path_join(out, "results.json"),
+					   all.pretty());
+				if (r.get("verdict").as_string() != "skipped")
+					sleep_seconds(cfg.settings.pause);
+			}
+			if (stopped)
+				break;
+		}
+		std::string text = summary_markdown(results, meta);
+		write_file(path_join(out, "summary.md"), text);
+		if (stopped)
+			say("stopped");
+		if (ev.summary)
+			ev.summary(text, out);
+		for (const auto &r : results.items()) {
+			std::string v = r.get("verdict").as_string();
+			if (v == "fail" || v == "error")
+				return 1;
+		}
+		return stopped ? 1 : 0;
+	} catch (const std::exception &e) {
+		say(std::string("error: ") + e.what());
+		return 1;
+	}
+}
+
 // The "run" command.
 int run_main(int argc, char **argv)
 {
@@ -632,17 +779,36 @@ int run_main(int argc, char **argv)
 	if (!opt.parse(argc, argv))
 		return opt.exit_code();
 
+	RunConfig cfg;
+	cfg.dmodem = opt.get("dmodem");
+	cfg.agent = opt.get("agent");
+	cfg.hw_port = opt.get("hw-port");
+	cfg.token = opt.get("token");
+	cfg.hw_profile = opt.get("hw-profile");
+	cfg.dmodem_profile = opt.get("dmodem-profile");
+	cfg.profiles_path = opt.get("profiles");
+	cfg.matrix_path = opt.get("matrix");
+	cfg.cases = opt.get_list("case");
+	cfg.modes = opt.get_list("mode");
+	cfg.repeat = long(opt.get_number("repeat"));
+	cfg.out = opt.get("out");
+	cfg.probe = opt.is_set("probe");
+	cfg.settings.dial_dmodem = opt.get("dial-dmodem");
+	cfg.settings.dial_hw = opt.get("dial-hw");
+	cfg.settings.bytes = long(opt.get_number("bytes"));
+	cfg.settings.dial_timeout = opt.get_number("dial-timeout");
+	cfg.settings.idle = opt.get_number("idle");
+	cfg.settings.pause = opt.get_number("pause");
+
 	Json profiles, matrix;
 	try {
-		profiles = load_json(opt.get("profiles"), default_profiles());
-		matrix = load_json(opt.get("matrix"), default_matrix());
+		load_files(cfg, profiles, matrix);
 	} catch (const std::exception &e) {
 		fprintf(stderr, "mtr run: %s\n", e.what());
 		return 2;
 	}
-	Json cases = select_cases(matrix, opt.get_list("case"),
-				  opt.get_list("mode"));
 	if (opt.is_set("list")) {
+		Json cases = select_cases(matrix, cfg.cases, cfg.modes);
 		for (const auto &c : cases.items())
 			printf("%-22s mode %-8s caller %s\n",
 			       c.get("name").as_string().c_str(),
@@ -650,124 +816,28 @@ int run_main(int argc, char **argv)
 			       c.get("caller").as_string("hw").c_str());
 		return 0;
 	}
-	bool probe = opt.is_set("probe");
-	if (opt.get("dmodem").empty() ||
-	    opt.get("agent").empty() == opt.get("hw-port").empty())
-		return opt.usage_error("give --dmodem, and --agent or --hw-port");
-	for (const auto &c : cases.items()) {
-		std::string caller = c.get("caller").as_string("hw");
-		if (probe)
-			break;
-		if (caller == "hw" && opt.get("dial-dmodem").empty())
-			return opt.usage_error("give --dial-dmodem for the "
-					       "cases that hw calls");
-		if (caller != "hw" && opt.get("dial-hw").empty())
-			return opt.usage_error("give --dial-hw for the cases "
-					       "that dmodem calls");
-	}
-	for (const auto &p : {opt.get("dmodem-profile"), opt.get("hw-profile")})
-		if (!profiles.get(p).is_object())
-			return opt.usage_error("no profile " + p);
+	std::string bad = check_config(
+		cfg, profiles, select_cases(matrix, cfg.cases, cfg.modes));
+	if (!bad.empty())
+		return opt.usage_error(bad);
 
-	Modem::LogFn log;
+	RunEvents ev;
+	ev.log = [](const std::string &t) {
+		if (t.compare(0, 7, "error: ") == 0)
+			fprintf(stderr, "mtr run: %s\n", t.c_str() + 7);
+		else
+			printf("%s\n", t.c_str());
+		fflush(stdout);
+	};
 	if (opt.is_set("verbose"))
-		log = [](const std::string &e) {
+		ev.transcript = [](const std::string &e) {
 			printf("%s\n", e.c_str());
 			fflush(stdout);
 		};
-	std::unique_ptr<End> dm, hw;
-	try {
-		dm.reset(new LocalEnd(opt.get("dmodem"), "dmodem", log));
-		if (!opt.get("agent").empty())
-			hw.reset(new RemoteEnd(opt.get("agent"), "hw",
-					       opt.get("token")));
-		else
-			hw.reset(new LocalEnd(opt.get("hw-port"), "hw", log));
-	} catch (const std::exception &e) {
-		fprintf(stderr, "mtr run: %s\n", e.what());
-		return 1;
-	}
-	RunSettings s;
-	s.dial_dmodem = opt.get("dial-dmodem");
-	s.dial_hw = opt.get("dial-hw");
-	s.bytes = long(opt.get_number("bytes"));
-	s.dial_timeout = opt.get_number("dial-timeout");
-	s.idle = opt.get_number("idle");
-	s.pause = opt.get_number("pause");
-	Runner runner(*dm, *hw, profiles.get(opt.get("dmodem-profile")),
-		      profiles.get(opt.get("hw-profile")), s);
-
-	std::string out = opt.get("out");
-	if (out.empty())
-		out = local_time("mtr-%Y%m%d-%H%M%S");
-	if (!make_dirs(out)) {
-		fprintf(stderr, "mtr run: cannot make the folder %s\n",
-			out.c_str());
-		return 1;
-	}
-	Json meta = Json::object();
-	meta["date"] = local_time("%Y-%m-%d %H:%M:%S");
-	meta["program"] = std::string("modem-test-runner ") + MTR_VERSION;
-	meta["dmodem"] = opt.get("dmodem");
-	meta["hw"] = opt.get("agent").empty() ? opt.get("hw-port")
-					      : opt.get("agent");
-	meta["hw_profile"] = opt.get("hw-profile");
-
-	try {
-		if (probe) {
-			Json r = runner.probe();
-			write_file(path_join(out, "probe.json"), r.pretty());
-			for (const auto &m : r.members())
-				for (const auto &a : m.second.items()) {
-					std::string lines;
-					for (const auto &l : a.get("lines").items())
-						lines += (lines.empty() ? "" : " | ") +
-							 l.as_string();
-					printf("%s %s: %s %s\n", m.first.c_str(),
-					       a.get("cmd").as_string().c_str(),
-					       lines.c_str(),
-					       a.get("final").as_string().c_str());
-				}
-			return 0;
-		}
-		Json results = Json::array();
-		long repeat = long(opt.get_number("repeat"));
-		for (const auto &c : cases.items())
-			for (long run = 1; run <= repeat; run++) {
-				std::string name = c.get("name").as_string();
-				printf("%s run %ld ...\n", name.c_str(), run);
-				fflush(stdout);
-				Json r = runner.run_case(c, int(run));
-				results.push(r);
-				char fn[256];
-				snprintf(fn, sizeof fn, "%s-%ld.log", name.c_str(),
-					 run);
-				write_transcripts(path_join(out, fn), *dm, *hw);
-				printf("  %s %s\n",
-				       r.get("verdict").as_string().c_str(),
-				       r.get("reason").as_string().c_str());
-				fflush(stdout);
-				Json all = Json::object();
-				all["meta"] = meta;
-				all["results"] = results;
-				write_file(path_join(out, "results.json"),
-					   all.pretty());
-				if (r.get("verdict").as_string() != "skipped")
-					sleep_seconds(s.pause);
-			}
-		std::string text = summary_markdown(results, meta);
-		write_file(path_join(out, "summary.md"), text);
+	ev.summary = [](const std::string &text, const std::string &) {
 		printf("%s", text.c_str());
-		for (const auto &r : results.items()) {
-			std::string v = r.get("verdict").as_string();
-			if (v == "fail" || v == "error")
-				return 1;
-		}
-		return 0;
-	} catch (const std::exception &e) {
-		fprintf(stderr, "mtr run: %s\n", e.what());
-		return 1;
-	}
+	};
+	return run_matrix(cfg, ev);
 }
 
 } // namespace mtr
