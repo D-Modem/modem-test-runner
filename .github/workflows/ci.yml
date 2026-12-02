@@ -1,5 +1,7 @@
 # CI: mtr built and tested on Linux (with the Python version's tests), and built for Windows with
 # clang-retro's toolchain (Windows 95 with picolibc, 98, XP and 7 x64).
+# mtr-gui (the MFC GUI) is built for Windows 98, XP and 7 x64, with
+# clang-retro's MFC at a pinned commit.
 # The Windows 7 x64 build runs its tests in Wine.  The Windows 98 and 95
 # builds have their imports checked against those systems.
 name: CI
@@ -44,17 +46,23 @@ jobs:
           - target: win7-x64
             artifact: mtr-windows-x86_64
             tests: true
+            gui: true
           - target: winxp
             artifact: mtr-windows-xp-x86
             tests: false
+            gui: true
           - target: win98
             artifact: mtr-windows-98-x86
             tests: false
+            gui: true
           - target: win32-picolibc
             artifact: mtr-windows-95-x86
             tests: false
+            gui: false
     env:
       WINEDEBUG: -all
+      # clang-retro/mfc: the commit that mtr-gui is built with
+      MFC_COMMIT: 7ffcf2512cb04a60559dde11000e5168241c2701
     steps:
       - uses: actions/checkout@v6
 
@@ -66,11 +74,24 @@ jobs:
       # the same commit as in D-Modem's CI.
       - uses: clang-retro/dos-sdk/.github/actions/setup-toolchain@73caa2d7bb4cf255188f0b4f952cdc3fdf4afa90 # main
 
+      # (clang-retro's MFC, for mtr-gui: the static libraries only)
+      - name: MFC
+        if: matrix.gui
+        run: |
+          git init -q mfc
+          git -C mfc fetch -q --depth 1 https://github.com/clang-retro/mfc "$MFC_COMMIT"
+          git -C mfc checkout -q FETCH_HEAD
+          make -C mfc -j"$(nproc)" BIN="$CLANG_RETRO/bin" \
+            CFG="$CLANG_RETRO/bin/${{ matrix.target }}.cfg" static
+
       - name: Configure
         run: |
+          gui=OFF
+          [ "${{ matrix.gui }}" = true ] && gui=ON
           cmake -B build-win -G Ninja -DMTR_WERROR=ON \
             -DCMAKE_TOOLCHAIN_FILE=$PWD/cmake/clang-retro.cmake \
-            -DCLANG_RETRO_CONFIG=${{ matrix.target }}
+            -DCLANG_RETRO_CONFIG=${{ matrix.target }} \
+            -DMTR_GUI=$gui -DMFC_DIR=$PWD/mfc
 
       - name: Build
         run: cmake --build build-win
@@ -86,6 +107,14 @@ jobs:
           out=$(python3 $check --nt 4.0 build-win/mtr.exe || true)
           echo "$out"
           if echo "$out" | grep "error:" | grep -v "subsystem version"; then
+            exit 1
+          fi
+          # (mtr-gui: MFC's OLE control code imports some W functions,
+          # which Windows 9x has as stubs.  The program loads, and does
+          # not use that code.)
+          out=$(python3 $check build-win/mtr-gui.exe || true)
+          echo "$out"
+          if echo "$out" | grep "error:" | grep -v "only has as a stub"; then
             exit 1
           fi
 
@@ -111,5 +140,8 @@ jobs:
       - uses: actions/upload-artifact@v7
         with:
           name: ${{ matrix.artifact }}
-          path: build-win/mtr.exe
+          path: |
+            build-win/mtr.exe
+            build-win/mtr-gui.exe
+          if-no-files-found: error
           retention-days: 30

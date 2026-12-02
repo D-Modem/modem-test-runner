@@ -43,6 +43,33 @@ have it.
 If Wine is installed, CMake runs the Windows tests in Wine:
 `ctest --test-dir build-win`.
 
+### mtr-gui (the GUI)
+
+`mtr-gui.exe` (refer to [gui.md](gui.md)) also needs the MFC of
+clang-retro ([clang-retro/mfc](https://github.com/clang-retro/mfc)). The
+CI uses the commit in `MFC_COMMIT` of `.github/workflows/ci.yml`.
+
+1. Build the static MFC libraries for the target:
+
+       git clone https://github.com/clang-retro/mfc
+       make -C mfc BIN=/opt/clang-retro/bin \
+           CFG=/opt/clang-retro/bin/win98.cfg static
+
+   The libraries go into `mfc/build/win98`.
+
+2. Configure with `MTR_GUI` and `MFC_DIR`, and build:
+
+       cmake -B build-win -G Ninja \
+           -DCMAKE_TOOLCHAIN_FILE=cmake/clang-retro.cmake \
+           -DCLANG_RETRO_CONFIG=win98 \
+           -DMTR_GUI=ON -DMFC_DIR=$PWD/mfc
+       cmake --build build-win
+
+   The program is `build-win/mtr-gui.exe`.
+
+Use the targets `win98`, `winxp` or `win7-x64`. The CI does not build
+`mtr-gui` for `win32-picolibc`.
+
 ## The tests
 
 `mtr_tests` has these tests:

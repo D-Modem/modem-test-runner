@@ -8,6 +8,7 @@
 #include "agent.h"
 #include "json.h"
 
+#include <functional>
 #include <memory>
 #include <string>
 #include <vector>
@@ -117,6 +118,54 @@ Json select_cases(const Json &matrix, const std::vector<std::string> &names,
 
 // True if text matches the pattern (* and ?).
 bool wildcard_match(const char *pattern, const char *text);
+
+// All the settings of a run (the options of "mtr run", or the GUI).
+struct RunConfig {
+	std::string dmodem;  // the port of D-Modem
+	std::string agent;   // host:port of the agent, or ""
+	std::string hw_port; // the port of a local physical modem, or ""
+	std::string token;
+	std::string hw_profile = "conexant-hcf";
+	std::string dmodem_profile = "dmodem";
+	std::string profiles_path; // "" for the built-in profiles
+	std::string matrix_path;   // "" for the built-in matrix
+	std::vector<std::string> cases; // name patterns; empty: all
+	std::vector<std::string> modes; // modes; empty: all
+	long repeat = 1;
+	std::string out; // the output folder; "" for mtr-<date>-<time>
+	bool probe = false;
+	RunSettings settings;
+};
+
+// The functions that see a run.  Each one can be empty.  They are
+// called in the thread of run_matrix().
+struct RunEvents {
+	// A line of progress, or "error: <text>".
+	std::function<void(const std::string &)> log;
+	// A line of the transcript of a local modem.
+	Modem::LogFn transcript;
+	// A case starts.
+	std::function<void(const Json &c, int run)> case_start;
+	// A case ended, with its result.
+	std::function<void(const Json &result)> case_done;
+	// The summary table, and the output folder.
+	std::function<void(const std::string &text, const std::string &out)>
+		summary;
+	// True if the run must stop before the next case.
+	std::function<bool()> stop;
+};
+
+// The profiles and the matrix of cfg (the files, or the built-in ones).
+// Throws std::runtime_error.
+void load_files(const RunConfig &cfg, Json &profiles, Json &matrix);
+
+// An error text if cfg cannot run the cases, or "".
+std::string check_config(const RunConfig &cfg, const Json &profiles,
+			 const Json &cases);
+
+// Run the selected cases of cfg (or the probe), and write the files.
+// Return the exit code: 0 if all the runs passed.
+int run_matrix(const RunConfig &cfg, const RunEvents &ev);
 
 // The "run" command.  Return the exit code.
 int run_main(int argc, char **argv);

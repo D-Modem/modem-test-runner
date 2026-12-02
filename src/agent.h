@@ -13,6 +13,7 @@
 #include "modem.h"
 #include "net.h"
 
+#include <atomic>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -20,7 +21,7 @@
 namespace mtr {
 
 // The version of the agent protocol.  It is the same protocol as the
-// one of the Python harness of D-Modem (tools/hwtest).
+// one of the Python version (python/).
 const int protocol_version = 1;
 
 class Agent {
@@ -47,8 +48,12 @@ public:
 	Json reply_to(const Json &req, bool authorized);
 
 	// Read requests from one client and send the replies, until the
-	// client closes the connection.
-	void serve_client(sock_t s, const std::string &peer);
+	// client closes the connection, or until *stop is true.
+	void serve_client(sock_t s, const std::string &peer,
+			  const std::atomic<bool> *stop = nullptr);
+	// Take the clients of the listen socket srv, one at a time, until
+	// stop is true.  Then close the port.
+	void serve(sock_t srv, const std::atomic<bool> &stop);
 
 private:
 	std::string port_spec_;

@@ -10,6 +10,11 @@
 #   cmake -B build-win -G Ninja \
 #       -DCMAKE_TOOLCHAIN_FILE=cmake/clang-retro.cmake \
 #       -DCLANG_RETRO_CONFIG=win98
+#
+# mtr-gui, the Windows GUI, also needs clang-retro's MFC (a built
+# checkout of github.com/clang-retro/mfc):
+#
+#   cmake ... -DMTR_GUI=ON -DMFC_DIR=path/to/mfc
 cmake_minimum_required(VERSION 3.16)
 project(modem-test-runner VERSION 0.1.0 LANGUAGES CXX)
 
@@ -22,6 +27,7 @@ endif()
 
 option(MTR_WERROR "Make the warnings errors" OFF)
 option(MTR_TESTS "Build the tests" ON)
+option(MTR_GUI "Build mtr-gui, the Windows GUI (needs clang-retro's MFC)" OFF)
 
 # the built-in profiles and matrix, from data/
 file(READ ${PROJECT_SOURCE_DIR}/data/profiles.json MTR_PROFILES)
@@ -52,7 +58,8 @@ if(WIN32)
 		target_compile_definitions(mtr_core PUBLIC
 			_WIN32_WINNT=${MTR_WINNT} WINVER=${MTR_WINNT})
 	endif()
-	target_compile_definitions(mtr_core PUBLIC WIN32_LEAN_AND_MEAN)
+	# (PRIVATE: MFC, in mtr-gui, needs all of windows.h)
+	target_compile_definitions(mtr_core PRIVATE WIN32_LEAN_AND_MEAN)
 endif()
 if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
 	target_compile_options(mtr_core PUBLIC -Wall -Wextra)
@@ -64,6 +71,34 @@ endif()
 add_executable(mtr src/main.cpp)
 target_link_libraries(mtr PRIVATE mtr_core)
 install(TARGETS mtr RUNTIME DESTINATION bin)
+
+# mtr-gui: the MFC GUI (gui/), for Windows only
+if(MTR_GUI)
+	if(NOT WIN32)
+		message(FATAL_ERROR "MTR_GUI: mtr-gui is for Windows only")
+	endif()
+	set(MFC_DIR "" CACHE PATH
+		"a checkout of clang-retro/mfc, built with 'make static'")
+	if(NOT MFC_DIR OR NOT EXISTS ${MFC_DIR}/include/afxwin.h)
+		message(FATAL_ERROR "MTR_GUI: set MFC_DIR to a checkout of "
+			"clang-retro/mfc")
+	endif()
+	# (the MFC Makefile puts the libraries in build/<config name>)
+	set(MFC_LIBRARY_DIR ${MFC_DIR}/build/${CLANG_RETRO_CONFIG} CACHE PATH
+		"the folder of MFC's libmfc.a")
+	if(NOT EXISTS ${MFC_LIBRARY_DIR}/libmfc.a)
+		message(FATAL_ERROR "MTR_GUI: no ${MFC_LIBRARY_DIR}/libmfc.a "
+			"(make static in ${MFC_DIR}, or set MFC_LIBRARY_DIR)")
+	endif()
+	enable_language(RC)
+	add_executable(mtr-gui WIN32 gui/mtrgui.cpp gui/mtrgui.rc)
+	# (MFC's headers as system headers: their warnings are not ours)
+	target_include_directories(mtr-gui SYSTEM PRIVATE ${MFC_DIR}/include)
+	target_include_directories(mtr-gui PRIVATE gui)
+	target_link_directories(mtr-gui PRIVATE ${MFC_LIBRARY_DIR})
+	target_link_libraries(mtr-gui PRIVATE mtr_core)
+	install(TARGETS mtr-gui RUNTIME DESTINATION bin)
+endif()
 
 if(MTR_TESTS)
 	enable_testing()
