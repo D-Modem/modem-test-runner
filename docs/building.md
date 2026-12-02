@@ -11,6 +11,18 @@ standard library, the POSIX API or the Win32 API, and Winsock 2.
 
 The program is `build/mtr`.
 
+You can also use `make`. The `Makefile` only calls CMake:
+
+    make                       # cmake -B build, then cmake --build build
+    make <target>...           # build only these targets
+    make test                  # build, then run the tests (ctest)
+    sudo make install          # cmake --install build
+    sudo make install <name>   # install only this component (make components)
+
+For a cross build, give the settings to `make`. For example:
+`make BUILD_DIR=build-win TOOLCHAIN=cmake/clang-retro.cmake CMAKE_ARGS="-DCLANG_RETRO_CONFIG=win98"`.
+The comments at the top of the `Makefile` tell about all settings.
+
 ## Windows, with clang-retro
 
 Use the toolchain of [clang-retro](https://github.com/clang-retro/dos-sdk).
