@@ -13,6 +13,8 @@ modem.
 
 For the protocol of the agent, the profiles, the test matrix and the
 result files, refer to [the protocol and the file formats](protocol.md).
+To test `dmodem-ari` (Asterisk ARI) as the answer end, refer to
+[How to test dmodem-ari as the answer end](ari.md).
 
 ## The parts
 

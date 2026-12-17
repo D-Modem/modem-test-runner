@@ -29,12 +29,17 @@ public:
 	// Keep the settings.  The port opens at the first request that
 	// needs it.  token empty: no token.
 	Agent(std::string port_spec, std::string token = std::string());
+	// Close the port.
+	virtual ~Agent();
 
 	// Set the function that gets each transcript line.
 	void set_log(Modem::LogFn log);
 	// Set the name of the modem in the transcript.
 	void set_name(const std::string &name) { name_ = name; }
 
+	// Make sure that the end can operate now: open the port.  Throws
+	// std::runtime_error.
+	virtual void start();
 	// The Modem.  Opens the port if it is not open.
 	Modem &modem();
 	// Close the port, if it is open.
@@ -42,7 +47,7 @@ public:
 
 	// Obey one request and return the reply, without "ok".  Throws on a
 	// failure.
-	Json handle(const Json &req);
+	virtual Json handle(const Json &req);
 	// Check the token, obey req, and return the reply with "ok" (and
 	// "error" if it failed).  authorized: hello came with the token.
 	Json reply_to(const Json &req, bool authorized);
@@ -55,14 +60,24 @@ public:
 	// stop is true.  Then close the port.
 	void serve(sock_t srv, const std::atomic<bool> &stop);
 
-private:
+protected:
+	// Open the port of the modem.  Throws std::runtime_error.
+	virtual std::unique_ptr<Port> open();
+
 	std::string port_spec_;
 	std::string token_;
 	std::string name_ = "hw";
 	Modem::LogFn log_;
 	std::unique_ptr<Modem> modem_;
+
+private:
 	std::mutex lock_;
 };
+
+// The agent for spec: an AriAgent (ari.h) for "ari://host:port", or
+// else an Agent on the port spec.
+std::unique_ptr<Agent> make_agent(const std::string &spec,
+				  const std::string &token = std::string());
 
 // The "agent" command: the command line of the agent.  Return the exit
 // code.

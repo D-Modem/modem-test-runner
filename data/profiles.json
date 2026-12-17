@@ -91,6 +91,19 @@
       "AT&V1"
     ]
   },
+  "dmodem-ari": {
+    "description": "dmodem-ari (the Asterisk ARI front end) as the answer end. mtr is the server of a dmodem-ari profile with mode = tcp and header = yes (mtr run --dmodem ari://0.0.0.0:7400). This end has no AT command port: the init of the dmodem-ari profile sets the modulation, thus select the cases of that modulation with --mode. The cases where D-Modem calls are skipped.",
+    "at": false,
+    "modes": {
+      "v92": [],
+      "v90": [],
+      "k56flex": [],
+      "v34": [],
+      "v32bis": [],
+      "v22bis": [],
+      "v21": []
+    }
+  },
   "conexant-hcf": {
     "description": "Conexant (Rockwell) HCF and HSF modems with the Diamond or Conexant driver, for example the Diamond SupraMax 56K USB. Older V.90 firmware does not have V92; then the v92 cases connect at V.90 or fail at setup.",
     "init": [

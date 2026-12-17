@@ -26,17 +26,19 @@ public:
 	virtual Json call(const std::string &op, Json args = Json::object()) = 0;
 };
 
-// A modem on a port of this machine.
+// A modem on a port of this machine, or a dmodem-ari server end on this
+// machine (ari://host:port).
 class LocalEnd : public End {
 public:
-	// Use the port port_spec.  name labels the transcript.
+	// Use the port port_spec (make_agent()).  name labels the
+	// transcript.
 	LocalEnd(const std::string &port_spec, const std::string &name,
 		 Modem::LogFn log = {});
 	// Obey the request op with the arguments args.
 	Json call(const std::string &op, Json args = Json::object()) override;
 
 private:
-	Agent agent_;
+	std::unique_ptr<Agent> agent_;
 	std::string name_;
 };
 
@@ -84,7 +86,8 @@ public:
 
 private:
 	// Make sure that the modem is in command mode.
-	void make_ready(End &end);
+	// An end with no AT command port: end a call that stayed open.
+	void make_ready(End &end, const Json &profile);
 	// Send the init commands, the commands of mode and the extra
 	// commands.  Return the commands that did not give OK.
 	Json setup(End &end, const Json &profile, const std::string &mode,
@@ -121,7 +124,8 @@ bool wildcard_match(const char *pattern, const char *text);
 
 // All the settings of a run (the options of "mtr run", or the GUI).
 struct RunConfig {
-	std::string dmodem;  // the port of D-Modem
+	std::string dmodem;  // the port of D-Modem, or ari://host:port
+	std::string dmodem_agent; // host:port of the agent of D-Modem, or ""
 	std::string agent;   // host:port of the agent, or ""
 	std::string hw_port; // the port of a local physical modem, or ""
 	std::string token;
@@ -158,6 +162,14 @@ struct RunEvents {
 // The profiles and the matrix of cfg (the files, or the built-in ones).
 // Throws std::runtime_error.
 void load_files(const RunConfig &cfg, Json &profiles, Json &matrix);
+
+// True if the profile has an AT command port.  A profile with
+// "at": false (dmodem-ari) can only answer, and gets no AT commands.
+bool profile_has_at(const Json &profile);
+
+// The name of the D-Modem profile of cfg.  An ari:// end with the
+// default profile "dmodem" uses "dmodem-ari".
+std::string dmodem_profile_name(const RunConfig &cfg);
 
 // An error text if cfg cannot run the cases, or "".
 std::string check_config(const RunConfig &cfg, const Json &profiles,

@@ -37,11 +37,19 @@ sock_t tcp_connect(const std::string &host, int port, double timeout);
 // port.  Throws std::runtime_error.
 sock_t tcp_listen(const std::string &host, int port);
 
+// Make a Unix stream socket that listens on path.  An old socket file
+// at path is removed first.  On Windows, throws: the retro Windows
+// targets have no AF_UNIX.  Throws std::runtime_error.
+sock_t unix_listen(const std::string &path);
+
+// Connect to the Unix stream socket at path.  Throws std::runtime_error.
+sock_t unix_connect(const std::string &path);
+
 // The port of a socket that listens.
 int tcp_local_port(sock_t s);
 
-// Wait for a connection on the listen socket s.  Return the new socket.
-// peer gets "address:port".
+// Wait for a connection on the listen socket s (TCP or Unix).  Return
+// the new socket.  peer gets "address:port", or "unix" for a Unix socket.
 sock_t tcp_accept(sock_t s, std::string &peer);
 
 // Wait up to timeout seconds (< 0: no limit) for data on s.  Return true

@@ -49,8 +49,9 @@ class LocalEnd(object):
     as the modem agent, without the network."""
 
     def __init__(self, port_spec, name, log=None):
-        """Use the port port_spec.  name labels the transcript."""
-        self.agent = agent_mod.Agent(port_spec)
+        """Use the port port_spec, or the dmodem-ari server end of an
+        ari:// address.  name labels the transcript."""
+        self.agent = agent_mod.make_agent(port_spec)
         self.name = name
         self.agent.log = log or (lambda entry: None)
         self.agent.get_modem().name = name
@@ -66,8 +67,10 @@ class LocalEnd(object):
         return reply
 
     def close(self):
-        """Close the port."""
+        """Close the port (and the listen socket of an ari:// end)."""
         self.agent.close_modem()
+        if isinstance(self.agent, agent_mod.AriAgent):
+            self.agent.stop()
 
 
 class RemoteEnd(object):
@@ -133,6 +136,22 @@ def in_thread(fn, *args, **kw):
     return wait
 
 
+def has_at(profile):
+    """True if the profile has an AT command port.  A profile with
+    "at": false (dmodem-ari) can only answer, and gets no AT
+    commands."""
+    return profile.get('at', True) is not False
+
+
+def dmodem_profile_name(args):
+    """The name of the D-Modem profile.  An ari:// end with the default
+    profile "dmodem" uses "dmodem-ari"."""
+    if args.dmodem_profile == 'dmodem' and args.dmodem and \
+            args.dmodem.startswith('ari://'):
+        return 'dmodem-ari'
+    return args.dmodem_profile
+
+
 def load_json(path):
     """Read the JSON file path."""
     with open(path) as f:
@@ -156,10 +175,14 @@ class Runner(object):
         return (('dmodem', self.dm, self.dm_profile),
                 ('hw', self.hw, self.hw_profile))
 
-    def make_ready(self, end):
+    def make_ready(self, end, profile):
         """Make sure that the modem is in command mode.  A modem can
         stay in a call after an earlier run stopped.  If AT does not give
-        OK, stop the call."""
+        OK, stop the call.  An end with no AT command port: end a call
+        that stayed open."""
+        if not has_at(profile):
+            end.call('hangup')
+            return
         end.call('flush')
         if end.call('at', cmd='AT', timeout=3)['final'] == 'OK':
             return
@@ -170,6 +193,8 @@ class Runner(object):
         """Send the init commands, the commands of mode and the extra
         commands of the case.  Return the list of commands that failed."""
         failed = []
+        if not has_at(profile):
+            return failed
         cmds = list(profile.get('init', [])) + \
             list(profile['modes'][mode]) + list(extra)
         for cmd in cmds:
@@ -184,6 +209,9 @@ class Runner(object):
         out = {}
         for name, end, profile in self.ends():
             answers = []
+            if not has_at(profile):
+                out[name] = answers
+                continue
             for cmd in profile.get('probe', ['ATI0', 'ATI3', 'AT+GMR']):
                 r = end.call('at', cmd=cmd, timeout=5)
                 answers.append({'cmd': cmd, 'final': r['final'],
@@ -218,13 +246,19 @@ class Runner(object):
         res = {'case': case['name'], 'run': index, 'mode': mode,
                'caller': caller, 'start': time.strftime('%Y-%m-%d %H:%M:%S')}
         for name, _, profile in self.ends():
-            if not profile['modes'].get(mode):
+            if mode not in profile['modes']:
                 res['verdict'] = 'skipped'
                 res['reason'] = 'the %s profile has no mode %s' % (name, mode)
                 return res
+            dials = (caller == 'hw') == (name == 'hw')
+            if dials and not has_at(profile):
+                res['verdict'] = 'skipped'
+                res['reason'] = ('the %s profile cannot dial (no AT '
+                                 'command port)' % name)
+                return res
         try:
             for name, end, profile in self.ends():
-                self.make_ready(end)
+                self.make_ready(end, profile)
                 bad = self.setup(end, profile, mode,
                                  case.get(name + '_extra', []))
                 if bad:
@@ -294,6 +328,9 @@ class Runner(object):
         res['diag'] = {}
         for name, end, profile in self.ends():
             out = []
+            if not has_at(profile):
+                res['diag'][name] = out
+                continue
             for cmd in profile.get('diag', []):
                 r = end.call('at', cmd=cmd, timeout=10)
                 out.append({'cmd': cmd, 'final': r['final'],
@@ -396,8 +433,13 @@ def main(argv=None):
     """Read the command line, run the selected cases and write the
     reports.  Return 0 if all runs passed."""
     ap = argparse.ArgumentParser(description=__doc__.split('\n\n')[0])
-    ap.add_argument('--dmodem', help='the pty of dmodemd (/dev/ttyDM0), '
-                                     'or a COM port or tcp://host:port')
+    dm_group = ap.add_mutually_exclusive_group()
+    dm_group.add_argument('--dmodem', help='the pty of dmodemd (/dev/ttyDM0), '
+                                     'a COM port or tcp://host:port; or '
+                                     'ari://host:port or ari:///path, '
+                                     'where dmodem-ari sends its calls')
+    dm_group.add_argument('--dmodem-agent', help='host:port of modem-agent.py '
+                                           'for D-Modem')
     hw = ap.add_mutually_exclusive_group()
     hw.add_argument('--agent', help='host:port of modem-agent.py')
     hw.add_argument('--hw-port', help='the serial port of a physical '
@@ -453,31 +495,54 @@ def main(argv=None):
             print('%-22s mode %-8s caller %s' % (c['name'], c['mode'],
                                                  c.get('caller', 'hw')))
         return 0
-    if not args.dmodem or not (args.agent or args.hw_port):
-        ap.error('give --dmodem, and --agent or --hw-port')
+    if not (args.dmodem or args.dmodem_agent) or \
+            not (args.agent or args.hw_port):
+        ap.error('give --dmodem or --dmodem-agent, and --agent or '
+                 '--hw-port')
+    dm_name = dmodem_profile_name(args)
+    for name in (dm_name, args.hw_profile):
+        if name not in profiles:
+            ap.error('no profile %s in %s' % (name, args.profiles))
+    dm_at = has_at(profiles[dm_name])
+    if not dm_at and args.probe:
+        ap.error('the profile %s has no AT command port to probe' % dm_name)
+    if dm_at and args.dmodem and args.dmodem.startswith('ari://'):
+        ap.error('an ari:// end has no AT command port: use a profile '
+                 'with "at": false (dmodem-ari)')
     for need, opt in (('hw', 'dial_dmodem'), ('dmodem', 'dial_hw')):
+        # (with no AT port, D-Modem cannot dial: the case is skipped)
+        if need == 'dmodem' and not dm_at:
+            continue
         if not args.probe and any(c.get('caller', 'hw') == need
                                   for c in cases) and not getattr(args, opt):
             ap.error('give --%s for the cases that %s calls' %
                      (opt.replace('_', '-'), need))
-    for name in (args.dmodem_profile, args.hw_profile):
-        if name not in profiles:
-            ap.error('no profile %s in %s' % (name, args.profiles))
 
     log = print if args.verbose else None
-    dm = LocalEnd(args.dmodem, 'dmodem', log)
+    if args.dmodem_agent:
+        dm = RemoteEnd(args.dmodem_agent, 'dmodem', args.token)
+        ari = dm.hello.get('end') == 'dmodem-ari'
+        if ari and dm_at:
+            ap.error('the D-Modem agent is a dmodem-ari end: use a profile '
+                     'with "at": false')
+        if not ari and not dm_at:
+            ap.error('the profile %s has "at": false, but the D-Modem '
+                     'agent is not a dmodem-ari end' % dm_name)
+    else:
+        dm = LocalEnd(args.dmodem, 'dmodem', log)
     if args.agent:
         hw_end = RemoteEnd(args.agent, 'hw', args.token)
     else:
         hw_end = LocalEnd(args.hw_port, 'hw', log)
-    runner = Runner(dm, hw_end, profiles[args.dmodem_profile],
+    runner = Runner(dm, hw_end, profiles[dm_name],
                     profiles[args.hw_profile], args)
 
     out = args.out or time.strftime('hwtest-%Y%m%d-%H%M%S')
     if not os.path.isdir(out):
         os.makedirs(out)
     meta = {'date': time.strftime('%Y-%m-%d %H:%M:%S'),
-            'dmodem': args.dmodem, 'hw': args.agent or args.hw_port,
+            'dmodem': args.dmodem or args.dmodem_agent,
+            'dmodem_profile': dm_name, 'hw': args.agent or args.hw_port,
             'hw_profile': args.hw_profile}
     if args.probe:
         result = runner.probe()

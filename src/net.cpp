@@ -21,6 +21,7 @@
 #include <netinet/tcp.h>
 #include <sys/select.h>
 #include <sys/socket.h>
+#include <sys/un.h>
 #include <unistd.h>
 #endif
 
@@ -210,6 +211,63 @@ sock_t tcp_listen(const std::string &host, int port)
 	return s;
 }
 
+#ifndef _WIN32
+namespace {
+
+// The address of the Unix socket path.  Throws if path is too long.
+sockaddr_un unix_address(const std::string &path)
+{
+	sockaddr_un sa;
+	memset(&sa, 0, sizeof sa);
+	sa.sun_family = AF_UNIX;
+	if (path.empty() || path.size() >= sizeof sa.sun_path)
+		throw std::runtime_error("bad Unix socket path: " + path);
+	memcpy(sa.sun_path, path.data(), path.size());
+	return sa;
+}
+
+} // namespace
+#endif
+
+// Make a Unix stream socket that listens on path.
+sock_t unix_listen(const std::string &path)
+{
+#ifdef _WIN32
+	throw std::runtime_error("no Unix sockets on Windows: " + path);
+#else
+	sockaddr_un sa = unix_address(path);
+	sock_t s = socket(AF_UNIX, SOCK_STREAM, 0);
+	if (s == bad_sock)
+		throw std::runtime_error("socket: " + last_error());
+	unlink(path.c_str());
+	if (bind(s, (sockaddr *)&sa, sizeof sa) != 0 || listen(s, 4) != 0) {
+		std::string e = last_error();
+		sock_close(s);
+		throw std::runtime_error("cannot listen on " + path + ": " + e);
+	}
+	return s;
+#endif
+}
+
+// Connect to the Unix stream socket at path.
+sock_t unix_connect(const std::string &path)
+{
+#ifdef _WIN32
+	throw std::runtime_error("no Unix sockets on Windows: " + path);
+#else
+	sockaddr_un sa = unix_address(path);
+	sock_t s = socket(AF_UNIX, SOCK_STREAM, 0);
+	if (s == bad_sock)
+		throw std::runtime_error("socket: " + last_error());
+	if (connect(s, (sockaddr *)&sa, sizeof sa) != 0) {
+		std::string e = last_error();
+		sock_close(s);
+		throw std::runtime_error("cannot connect to " + path + ": " + e);
+	}
+	return s;
+#endif
+}
+
 // The port of a socket that listens.
 int tcp_local_port(sock_t s)
 {
@@ -223,11 +281,16 @@ int tcp_local_port(sock_t s)
 // Wait for a connection on the listen socket s.
 sock_t tcp_accept(sock_t s, std::string &peer)
 {
-	sockaddr_in sa;
-	socklen_t len = sizeof sa;
-	sock_t c = accept(s, (sockaddr *)&sa, &len);
+	sockaddr_storage ss;
+	socklen_t len = sizeof ss;
+	sock_t c = accept(s, (sockaddr *)&ss, &len);
 	if (c == bad_sock)
 		throw std::runtime_error("accept: " + last_error());
+	if (ss.ss_family != AF_INET) {
+		peer = "unix";
+		return c;
+	}
+	const sockaddr_in &sa = (const sockaddr_in &)ss;
 	char buf[64];
 	snprintf(buf, sizeof buf, "%s:%d", inet_ntoa(sa.sin_addr),
 		 ntohs(sa.sin_port));

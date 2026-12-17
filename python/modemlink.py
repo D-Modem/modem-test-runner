@@ -14,6 +14,9 @@ A port is given as a text:
     tcp://host:port                 a raw TCP socket (a serial server,
                                     or the fake modem of the tests)
 
+The server end of dmodem-ari (ari://host:port or ari:///path) is not a
+port: modem-agent.py makes it (AriAgent), with a CallPort.
+
 A suffix ",<baud>" sets the speed (for example COM3,115200).  The
 default is 115200.  The flow control is RTS/CTS on the serial ports.
 """
@@ -61,14 +64,13 @@ def open_port(spec):
     return PosixPort(name, baud)
 
 
-class TcpPort(object):
-    """A raw TCP connection that operates as a serial port."""
+class SocketPort(object):
+    """A port on a socket that is open: a raw TCP port, or a call from
+    dmodem-ari."""
 
-    def __init__(self, address):
-        """Connect to address, which is "host:port"."""
-        host, _, port = address.rpartition(':')
-        self.sock = socket.create_connection((host, int(port)), 10)
-        self.sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+    def __init__(self, sock):
+        """Use the connected socket sock.  The port closes it."""
+        self.sock = sock
 
     def read(self, size, timeout):
         """Read up to size bytes.  Wait up to timeout seconds for the
@@ -88,11 +90,119 @@ class TcpPort(object):
         self.sock.sendall(data)
 
     def set_dtr(self, on):
-        """A TCP port has no DTR.  Do nothing."""
+        """A socket has no DTR.  Do nothing."""
 
     def close(self):
         """Close the connection."""
         self.sock.close()
+
+
+class TcpPort(SocketPort):
+    """A raw TCP connection that operates as a serial port."""
+
+    def __init__(self, address):
+        """Connect to address, which is "host:port"."""
+        host, _, port = address.rpartition(':')
+        sock = socket.create_connection((host, int(port)), 10)
+        sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+        SocketPort.__init__(self, sock)
+
+
+class CallPort(object):
+    """The port of the calls of dmodem-ari: one call at a time.  When
+    the remote end closes the call, a read gives no data (as a modem
+    line with no carrier), and ended is True."""
+
+    def __init__(self):
+        """Start with no call."""
+        self.call = None
+        self.ended = False
+
+    def attach(self, sock):
+        """Use the connected socket sock for the next call."""
+        self.call = SocketPort(sock)
+        self.ended = False
+
+    def detach(self):
+        """Close the call, if there is one.  Return True if there was
+        one."""
+        had = self.call is not None
+        if had:
+            self.call.close()
+        self.call = None
+        self.ended = False
+        return had
+
+    def read(self, size, timeout):
+        """Read up to size bytes of the call.  Return b'' when the call
+        ended.  Raise IOError if there is no call."""
+        if self.call is None:
+            raise IOError('no call from dmodem-ari')
+        if self.ended:
+            time.sleep(min(max(timeout, 0), 0.05))
+            return b''
+        try:
+            return self.call.read(size, timeout)
+        except (IOError, OSError):
+            self.ended = True
+            return b''
+
+    def write(self, data):
+        """Write all of data to the call.  Raise IOError if there is no
+        call, or it ended."""
+        if self.call is None or self.ended:
+            raise IOError('no call from dmodem-ari')
+        self.call.write(data)
+
+    def set_dtr(self, on):
+        """A call has no DTR.  Do nothing."""
+
+    def close(self):
+        """Close the call."""
+        self.detach()
+
+
+def mcr_name(value):
+    """A modulation of the dmodem-ari header as +MCR gives it: V32bis is
+    V32B, V22bis is V22B, K56Flex is K56."""
+    m = value.upper()
+    if m == 'K56FLEX':
+        return 'K56'
+    if len(m) > 3 and m.endswith('BIS'):
+        return m[:-3] + 'B'
+    return m
+
+
+def parse_ari_header(lines):
+    """Read the call data from the header lines of a call of dmodem-ari
+    ("NAME=value").  The keys are the same as the keys of
+    parse_connect(): modulation, connect_rate (the receive rate of
+    D-Modem), tx_rate, rx_rate, protocol and compression.  "header" has
+    all the variables."""
+    header = {}
+    for line in lines:
+        name, eq, value = line.partition('=')
+        if eq and name:
+            header[name] = value
+    info = {}
+    if header.get('DMODEM_MODULATION'):
+        info['modulation'] = mcr_name(header['DMODEM_MODULATION'])
+    m = re.match(r'(\d+)(?:/(\d+))?', header.get('DMODEM_RATE', ''))
+    if m:
+        tx = int(m.group(1))
+        rx = int(m.group(2)) if m.group(2) else tx
+        if tx > 0:
+            info['tx_rate'] = tx
+        if rx > 0:
+            info['rx_rate'] = rx
+            info['connect_rate'] = rx
+            info['connect'] = 'CONNECT %d' % rx
+    if header.get('DMODEM_PROTOCOL'):
+        info['protocol'] = header['DMODEM_PROTOCOL'].upper()
+    if header.get('DMODEM_COMPRESSION'):
+        info['compression'] = header['DMODEM_COMPRESSION'].upper()
+    info['header'] = header
+    return info
 
 
 class PosixPort(object):
