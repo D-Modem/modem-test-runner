@@ -37,6 +37,7 @@ class CallPort;
 class AriAgent : public Agent {
 public:
 	// Listen on the address of spec (ari://host:port or ari:///path).
+	// With no host (ari://7400), the end listens on 127.0.0.1 only.
 	// Throws std::runtime_error.
 	explicit AriAgent(const std::string &spec,
 			  const std::string &token = std::string());

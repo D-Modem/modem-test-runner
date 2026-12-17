@@ -88,6 +88,9 @@ profile sets the modulation. Select the cases of that modulation with
            --dial-dmodem 5551000 --mode v34
 
 With `--dmodem ari://...`, `mtr run` uses the `dmodem-ari` profile.
+If the address has no host (`ari://7400`), `mtr` listens on 127.0.0.1
+only. Give `0.0.0.0` only when `dmodem-ari` is on a different machine,
+and only on a trusted network.
 `--dmodem-profile` can give a different profile, which must have
 `"at": false`.
 

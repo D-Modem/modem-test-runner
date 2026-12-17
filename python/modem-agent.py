@@ -193,7 +193,8 @@ class AriAgent(Agent):
 
     def __init__(self, port_spec, token=None, log_file=None, echo=False):
         """Listen on the address of port_spec: ari://host:port (TCP) or
-        ari:///path (a Unix socket)."""
+        ari:///path (a Unix socket).  With no host, the end listens on
+        127.0.0.1 only."""
         Agent.__init__(self, port_spec, token, log_file, echo)
         if not port_spec.startswith('ari://'):
             raise ValueError('not an ari:// address: %s' % port_spec)
@@ -209,7 +210,7 @@ class AriAgent(Agent):
             host, _, port = addr.rpartition(':')
             self.srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
             self.srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-            self.srv.bind((host or '0.0.0.0', int(port)))
+            self.srv.bind((host or '127.0.0.1', int(port)))
         self.srv.listen(4)
 
     def call_address(self):

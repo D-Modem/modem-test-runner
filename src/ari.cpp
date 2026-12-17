@@ -180,7 +180,7 @@ AriAgent::AriAgent(const std::string &spec, const std::string &token)
 		return;
 	}
 	int port = 0;
-	split_host_port(addr, "0.0.0.0", host_, port);
+	split_host_port(addr, "127.0.0.1", host_, port);
 	srv_ = tcp_listen(host_, port);
 }
 
