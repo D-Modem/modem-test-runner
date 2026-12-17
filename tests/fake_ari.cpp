@@ -67,10 +67,15 @@ bool FakeAri::wait_for(const std::string &word, double timeout)
 // Copy the bytes of one call, then hang up the modem.
 void FakeAri::bridge()
 {
-	std::string host;
-	int port = 0;
-	split_host_port(call_address_, "127.0.0.1", host, port);
-	sock_t call = tcp_connect(host, port, 5);
+	sock_t call;
+	if (!call_address_.empty() && call_address_[0] == '/') {
+		call = unix_connect(call_address_);
+	} else {
+		std::string host;
+		int port = 0;
+		split_host_port(call_address_, "127.0.0.1", host, port);
+		call = tcp_connect(host, port, 5);
+	}
 	std::string head;
 	for (const auto &h : header_)
 		head += h + "\n";

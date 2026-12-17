@@ -19,7 +19,8 @@ namespace mtr {
 class FakeAri {
 public:
 	// Operate the fake modem at modem_address (tcp://host:port).  Send
-	// each call to call_address (host:port), with the header lines
+	// each call to call_address (host:port, or the path of a Unix socket),
+	// with the header lines
 	// ("NAME=value").
 	FakeAri(const std::string &modem_address, std::string call_address,
 		std::vector<std::string> header);

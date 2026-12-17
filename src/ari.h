@@ -4,9 +4,9 @@
 // ari.h - the server end for dmodem-ari (the Asterisk ARI front end of
 // D-Modem) as the answer end of a test.
 //
-// A dmodem-ari profile with "mode = tcp" and "header = yes" sends each
-// call to this end.  The end reads the header of the call
-// (DMODEM_RATE, DMODEM_MODULATION, DMODEM_PROTOCOL, DMODEM_COMPRESSION
+// A dmodem-ari profile with "mode = tcp" (or "mode = unix") and
+// "header = yes" sends each call to this end.  The end reads the header
+// of the call (DMODEM_RATE, DMODEM_MODULATION, DMODEM_PROTOCOL, DMODEM_COMPRESSION
 // and the other variables), and then operates as the other agents do:
 // it sends and receives the test data on the call.  It has no AT command
 // port.  It cannot dial.
@@ -32,11 +32,12 @@ Json parse_ari_header(const std::vector<std::string> &lines);
 class CallPort;
 
 // The agent of a dmodem-ari server end.  The port spec is
-// "ari://host:port": the TCP address where dmodem-ari sends its calls.
+// "ari://host:port" (a TCP address) or "ari:///path" (a Unix socket):
+// the address where dmodem-ari sends its calls.
 class AriAgent : public Agent {
 public:
-	// Listen on the address of spec (ari://host:port).  Throws
-	// std::runtime_error.
+	// Listen on the address of spec (ari://host:port or ari:///path).
+	// Throws std::runtime_error.
 	explicit AriAgent(const std::string &spec,
 			  const std::string &token = std::string());
 	// Stop the listen socket.
@@ -49,7 +50,8 @@ public:
 	// the ones of the Agent.
 	Json handle(const Json &req) override;
 
-	// The TCP address of the listen socket ("host:port").
+	// The address of the listen socket ("host:port", or the path of a
+	// Unix socket).
 	std::string call_address() const;
 
 protected:
@@ -64,7 +66,7 @@ private:
 	// The CallPort of the Modem.
 	CallPort &calls();
 
-	std::string host_;
+	std::string host_, path_; // path_: a Unix socket
 	sock_t srv_ = bad_sock;
 };
 

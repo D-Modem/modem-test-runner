@@ -27,14 +27,15 @@ For the usual test with `dmodemd`, refer to
 
 | Part | What it does |
 |---|---|
-| `mtr run --dmodem ari://HOST:PORT` | Listens on `HOST:PORT` for the calls of `dmodem-ari`. It is the answer end of the test. |
+| `mtr run --dmodem ari://HOST:PORT` | Listens on `HOST:PORT` (or on a Unix socket, `ari:///path`) for the calls of `dmodem-ari`. It is the answer end of the test. |
 | `dmodem-ari` | Answers the call. It sends the call to `mtr` with a header. |
 | `mtr agent` | Operates the caller: a physical modem, or a `dmodemd` (the `dmodem-client` profile). |
 
 ## How to configure dmodem-ari
 
 Add a profile in `dmodem.conf` that sends its calls to `mtr`. The
-profile must have `mode = tcp` and `header = yes`:
+profile must have `mode = tcp` or `mode = unix`, and `header = yes`.
+For `mode = tcp`:
 
 ```
 ; dmodem.conf
@@ -45,6 +46,21 @@ port = 7400
 header = yes
 init = AT+MS=V34    ; the modulation of the test (optional)
 ```
+
+For `mode = unix`, use a path. Then give `--dmodem ari:///run/mtr.sock`
+(`ari://` and the absolute path) to `mtr run`:
+
+```
+; dmodem.conf
+[mtr]
+mode = unix
+path = /run/mtr.sock
+header = yes
+```
+
+`mtr` makes the socket file when it starts, and removes it when it
+stops. The user of `dmodem-ari` must have write permission on the
+socket file. A Unix socket is not available in the Windows builds.
 
 Send the test number to this profile in the dialplan:
 
@@ -118,7 +134,12 @@ information about the call.
 
 ## Limits
 
-- Only `mode = tcp`. `mode = unix` and `mode = exec` are not supported.
+- `mode = exec` is not supported. Use `mode = tcp` or `mode = unix`.
 - One call at a time. A call that comes when no case waits for it is
   closed at the start of the next case.
-- The Python version (`python/`) has no server end.
+
+## The Python version
+
+The Python version has the same server end. Use `--dmodem ari://...` or
+`--dmodem-agent` with `python/hwtest.py`, and
+`--port ari://...` with `python/modem-agent.py`.

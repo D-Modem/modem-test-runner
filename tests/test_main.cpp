@@ -20,6 +20,10 @@
 #include <thread>
 #include <vector>
 
+#ifndef _WIN32
+#include <unistd.h>
+#endif
+
 using namespace mtr;
 
 namespace {
@@ -296,13 +300,16 @@ int free_port()
 }
 
 // Run "mtr run" with a fake dmodem-ari as the D-Modem end: in this
-// process (ari://), or behind an agent (remote true).  Return the exit
+// process (ari://), or behind an agent (remote true).  call is the
+// address of the calls ("" for a free TCP port).  Return the exit
 // code; results gets the results.
-int run_fake_ari(bool remote, Json &results, const std::string &out)
+int run_fake_ari(bool remote, Json &results, const std::string &out,
+		 std::string call = std::string())
 {
 	FakeModem a(14400, "V32B"), b(14400, "V32B");
 	FakeModem::connect(a, b);
-	std::string call = "127.0.0.1:" + std::to_string(free_port());
+	if (call.empty())
+		call = "127.0.0.1:" + std::to_string(free_port());
 	FakeAri ari(a.address(), call,
 		    {"DMODEM_PROFILE=mtr", "DMODEM_RATE=14400/14400",
 		     "DMODEM_MODULATION=V32bis", "DMODEM_PROTOCOL=LAPM",
@@ -381,6 +388,22 @@ void test_harness_ari_agent()
 	check_ari_results(code, r);
 }
 
+#ifndef _WIN32
+// dmodem-ari sends its calls to a Unix socket (mode = unix).
+void test_harness_ari_unix()
+{
+	std::string path = "test-ari-" + std::to_string(free_port()) + ".sock";
+	char cwd[512];
+	if (getcwd(cwd, sizeof cwd))
+		path = std::string(cwd) + "/" + path;
+	Json r;
+	int code = run_fake_ari(false, r, "test-out-ari-unix", path);
+	check_ari_results(code, r);
+	// (the end removes its socket file)
+	CHECK(access(path.c_str(), F_OK) != 0);
+}
+#endif
+
 // The agent refuses a client with a wrong token.
 void test_wrong_token()
 {
@@ -417,6 +440,9 @@ int main()
 		{"ari_header", test_ari_header},
 		{"harness_ari", test_harness_ari},
 		{"harness_ari_agent", test_harness_ari_agent},
+#ifndef _WIN32
+		{"harness_ari_unix", test_harness_ari_unix},
+#endif
 	};
 	for (auto &t : tests) {
 		int before = failures;

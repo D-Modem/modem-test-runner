@@ -172,20 +172,31 @@ AriAgent::AriAgent(const std::string &spec, const std::string &token)
 	if (spec.compare(0, 6, "ari://") != 0)
 		throw std::runtime_error("not an ari:// address: " + spec);
 	name_ = "dmodem";
+	std::string addr = spec.substr(6);
+	if (!addr.empty() && addr[0] == '/') {
+		// ari:///path: a Unix socket (mode = unix)
+		path_ = addr;
+		srv_ = unix_listen(path_);
+		return;
+	}
 	int port = 0;
-	split_host_port(spec.substr(6), "0.0.0.0", host_, port);
+	split_host_port(addr, "0.0.0.0", host_, port);
 	srv_ = tcp_listen(host_, port);
 }
 
-// Stop the listen socket.
+// Stop the listen socket, and remove the file of a Unix socket.
 AriAgent::~AriAgent()
 {
 	sock_close(srv_);
+	if (!path_.empty())
+		remove(path_.c_str());
 }
 
-// The TCP address of the listen socket.
+// The address of the listen socket.
 std::string AriAgent::call_address() const
 {
+	if (!path_.empty())
+		return path_;
 	return host_ + ":" + std::to_string(tcp_local_port(srv_));
 }
 

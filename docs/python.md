@@ -29,6 +29,11 @@ The options are the same as the options of `mtr`. For example:
 To copy the agent to a different machine, copy `modem-agent.py` and
 `modemlink.py` into one folder.
 
+The Python version also has the server end for `dmodem-ari`
+(`--dmodem ari://host:port` or `ari:///path`, and
+`modem-agent.py --port ari://...`). Refer to
+[How to test dmodem-ari as the answer end](ari.md).
+
 These are the differences from `mtr`:
 
 - `hwtest.py` reads `data/profiles.json` and `data/matrix.json` from the

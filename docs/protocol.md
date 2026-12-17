@@ -31,7 +31,7 @@ is 115200.
 | `/dev/ttyUSB0`, `/dev/ttyDM0` | A POSIX serial device or a pty | `termios`: raw mode, 8N1, RTS/CTS if the device has it |
 | `COM3`, `COM12,57600` | A Windows COM port | The Win32 API: 8N1, RTS/CTS, DTR on |
 | `tcp://host:port` | A raw TCP socket | A serial server, or the fake modem of the unit tests |
-| `ari://host:port` | The server end of `dmodem-ari` | Listens on `host:port` for the calls of a `dmodem-ari` profile (refer to [dmodem-ari as the answer end](ari.md)) |
+| `ari://host:port`, `ari:///path` | The server end of `dmodem-ari` | Listens on `host:port` (TCP) or on the Unix socket `/path` for the calls of a `dmodem-ari` profile (refer to [dmodem-ari as the answer end](ari.md)) |
 
 On a POSIX port and on a COM port, the hangup can drop DTR. A pty and a
 TCP port have no DTR.
