@@ -4,6 +4,8 @@
 // test_main.cpp - the tests of mtr: the JSON code, the test data, the
 // CONNECT parser, and the whole harness on two fake modems.
 #include "agent.h"
+#include "ari.h"
+#include "fake_ari.h"
 #include "fake_modem.h"
 #include "files.h"
 #include "json.h"
@@ -143,19 +145,19 @@ void test_select()
 
 // An agent on a free port that serves one client in a thread.
 struct TestAgent {
-	Agent agent;
+	std::unique_ptr<Agent> agent;
 	sock_t srv;
 	std::thread th;
 
-	// Start the agent on port, with token.
+	// Start the agent on port (make_agent()), with token.
 	TestAgent(const std::string &port, const std::string &token)
-		: agent(port, token)
+		: agent(make_agent(port, token))
 	{
 		srv = tcp_listen("127.0.0.1", 0);
 		th = std::thread([this] {
 			std::string peer;
 			sock_t c = tcp_accept(srv, peer);
-			agent.serve_client(c, peer);
+			agent->serve_client(c, peer);
 		});
 	}
 	// Wait for the client to go.
@@ -257,6 +259,128 @@ void test_harness_modulation()
 	      std::string::npos);
 }
 
+// The header of a call of dmodem-ari.
+void test_ari_header()
+{
+	Json i = parse_ari_header({"DMODEM_PROFILE=menu",
+				   "DMODEM_RATE=33600/31200",
+				   "DMODEM_MODULATION=V32bis",
+				   "DMODEM_PROTOCOL=LAPM",
+				   "DMODEM_COMPRESSION=V42bis", "junk"});
+	CHECK_EQ(i.get("modulation").as_string(), std::string("V32B"));
+	CHECK_EQ(i.get("tx_rate").as_int(), 33600LL);
+	CHECK_EQ(i.get("rx_rate").as_int(), 31200LL);
+	CHECK_EQ(i.get("connect_rate").as_int(), 31200LL);
+	CHECK_EQ(i.get("connect").as_string(), std::string("CONNECT 31200"));
+	CHECK_EQ(i.get("protocol").as_string(), std::string("LAPM"));
+	CHECK_EQ(i.get("compression").as_string(), std::string("V42BIS"));
+	CHECK_EQ(i.get("header").get("DMODEM_PROFILE").as_string(),
+		 std::string("menu"));
+	CHECK_EQ(i.get("header").size(), size_t(5));
+	CHECK_EQ(parse_ari_header({"DMODEM_MODULATION=K56Flex"})
+			 .get("modulation").as_string(),
+		 std::string("K56"));
+	Json one = parse_ari_header({"DMODEM_RATE=14400"});
+	CHECK_EQ(one.get("tx_rate").as_int(), 14400LL);
+	CHECK_EQ(one.get("connect_rate").as_int(), 14400LL);
+	CHECK(!parse_ari_header({}).has("connect"));
+}
+
+// A free TCP port of 127.0.0.1.
+int free_port()
+{
+	sock_t s = tcp_listen("127.0.0.1", 0);
+	int p = tcp_local_port(s);
+	sock_close(s);
+	return p;
+}
+
+// Run "mtr run" with a fake dmodem-ari as the D-Modem end: in this
+// process (ari://), or behind an agent (remote true).  Return the exit
+// code; results gets the results.
+int run_fake_ari(bool remote, Json &results, const std::string &out)
+{
+	FakeModem a(14400, "V32B"), b(14400, "V32B");
+	FakeModem::connect(a, b);
+	std::string call = "127.0.0.1:" + std::to_string(free_port());
+	FakeAri ari(a.address(), call,
+		    {"DMODEM_PROFILE=mtr", "DMODEM_RATE=14400/14400",
+		     "DMODEM_MODULATION=V32bis", "DMODEM_PROTOCOL=LAPM",
+		     "DMODEM_COMPRESSION=NONE"});
+	int code;
+	{
+		TestAgent agent(b.address(), "secret");
+		std::unique_ptr<TestAgent> dm_agent;
+		std::vector<std::string> args = {
+			"--agent", agent.address(), "--token", "secret",
+			"--hw-profile", "generic-v250", "--dial-dmodem", "100",
+			"--case", "v32bis-*", "--bytes", "3000", "--pause",
+			"0", "--idle", "3", "--out", out};
+		if (remote) {
+			dm_agent.reset(new TestAgent("ari://" + call, "secret"));
+			args.push_back("--dmodem-agent");
+			args.push_back(dm_agent->address());
+			args.push_back("--dmodem-profile");
+			args.push_back("dmodem-ari");
+		} else {
+			args.push_back("--dmodem");
+			args.push_back("ari://" + call);
+		}
+		std::vector<char *> argv;
+		for (auto &s : args)
+			argv.push_back(&s[0]);
+		code = run_main(int(argv.size()), argv.data());
+	}
+	results = Json::parse(read_file(path_join(out, "results.json")))
+			  .get("results");
+	return code;
+}
+
+// Check the results of run_fake_ari(): the call of the physical modem
+// passes, and the call of D-Modem is skipped.
+void check_ari_results(int code, const Json &r)
+{
+	CHECK_EQ(code, 0);
+	CHECK_EQ(r.size(), size_t(2));
+	for (const auto &x : r.items()) {
+		std::string name = x.get("case").as_string();
+		if (name == "v32bis-dm-calls") {
+			CHECK_EQ(x.get("verdict").as_string(),
+				 std::string("skipped"));
+			continue;
+		}
+		CHECK_EQ(x.get("verdict").as_string(), std::string("pass"));
+		const Json &info = x.get("dmodem").get("info");
+		CHECK_EQ(info.get("modulation").as_string(), std::string("V32B"));
+		CHECK_EQ(info.get("header").get("DMODEM_PROFILE").as_string(),
+			 std::string("mtr"));
+		CHECK_EQ(x.get("dm_to_hw").get("received").as_int(), 3000LL);
+		CHECK_EQ(x.get("hw_to_dm").get("received").as_int(), 3000LL);
+		CHECK_EQ(x.get("hw_to_dm").get("errors").as_int(), 0LL);
+		CHECK_EQ(x.get("diag").get("dmodem").size(), size_t(0));
+	}
+}
+
+// dmodem-ari in this process (--dmodem ari://) answers the physical
+// modem.  D-Modem cannot dial: that case is skipped.
+void test_harness_ari()
+{
+	Json r;
+	int code = run_fake_ari(false, r, "test-out-ari");
+	check_ari_results(code, r);
+	std::string log =
+		read_file(path_join("test-out-ari", "v32bis-hw-calls-1.log"));
+	CHECK(log.find("DMODEM_MODULATION=V32bis") != std::string::npos);
+}
+
+// dmodem-ari behind "mtr agent --port ari://..." (--dmodem-agent).
+void test_harness_ari_agent()
+{
+	Json r;
+	int code = run_fake_ari(true, r, "test-out-ari-agent");
+	check_ari_results(code, r);
+}
+
 // The agent refuses a client with a wrong token.
 void test_wrong_token()
 {
@@ -290,6 +414,9 @@ int main()
 		{"harness_pass", test_harness_pass},
 		{"harness_errors", test_harness_errors},
 		{"harness_modulation", test_harness_modulation},
+		{"ari_header", test_ari_header},
+		{"harness_ari", test_harness_ari},
+		{"harness_ari_agent", test_harness_ari_agent},
 	};
 	for (auto &t : tests) {
 		int before = failures;

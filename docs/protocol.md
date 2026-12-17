@@ -10,6 +10,7 @@ refer to [How to test D-Modem against a physical modem](usage.md).
 | `src/port.cpp` | The serial ports and the TCP port. |
 | `src/modem.cpp` | The AT dialogue, the test data stream and the parser of the CONNECT reports. |
 | `src/agent.cpp` | The agent (`mtr agent`). The runner also uses it for a local modem. |
+| `src/ari.cpp` | The server end for `dmodem-ari` (`ari://`). |
 | `src/runner.cpp` | The runner (`mtr run`). |
 | `src/json.cpp`, `src/net.cpp`, `src/options.cpp`, `src/files.cpp` | JSON, TCP sockets, the command line, and files. |
 | `data/profiles.json` | The AT commands of each type of modem. It is built into `mtr`. |
@@ -30,6 +31,7 @@ is 115200.
 | `/dev/ttyUSB0`, `/dev/ttyDM0` | A POSIX serial device or a pty | `termios`: raw mode, 8N1, RTS/CTS if the device has it |
 | `COM3`, `COM12,57600` | A Windows COM port | The Win32 API: 8N1, RTS/CTS, DTR on |
 | `tcp://host:port` | A raw TCP socket | A serial server, or the fake modem of the unit tests |
+| `ari://host:port` | The server end of `dmodem-ari` | Listens on `host:port` for the calls of a `dmodem-ari` profile (refer to [dmodem-ari as the answer end](ari.md)) |
 
 On a POSIX port and on a COM port, the hangup can drop DTR. A pty and a
 TCP port have no DTR.
@@ -109,6 +111,12 @@ and `ok`. If `ok` is `false`, the reply has `error` (a text).
 | `transcript` | | `lines` (the transcript since the last `transcript` request) |
 | `close` | | (nothing). The agent closes the port. The next request opens it again. |
 
+An `ari://` end has no AT command port. It refuses `at` and `dial`.
+`answer` waits for a call from `dmodem-ari` and reads its header:
+`final` is `CONNECT <rate>`, `lines` are the header lines, and `info`
+comes from the header. `hangup` closes the call. Its `hello` reply also
+has `end` (`dmodem-ari`) and `call_address`.
+
 `info` is the result of `parse_connect()`. `status` is `ok`, `timeout`,
 `idle` or `no carrier`.
 
@@ -137,6 +145,7 @@ Example:
 | Key | What it contains |
 |---|---|
 | `description` | A text for people. |
+| `at` | Optional. `false`: the end has no AT command port (`dmodem-ari`). It can only answer. The runner sends it no AT commands. |
 | `init` | The commands for each case, before the commands of the mode. |
 | `modes` | One list of commands for each mode. If a mode is not in the list, the cases of that mode are skipped. |
 | `dial` | The start of the dial command. The runner adds the number. |
@@ -150,6 +159,7 @@ The profiles are:
 |---|---|
 | `dmodem` | dmodemd, as the digital end (`S117=1`) in the 56k modes |
 | `dmodem-client` | A second dmodemd that stands in for the physical modem. It is the analogue end (`S117=2`) in the 56k modes. |
+| `dmodem-ari` | `dmodem-ari` as the answer end, through `ari://` (refer to [dmodem-ari as the answer end](ari.md)). Its mode lists are empty. |
 | `conexant-hcf` | Conexant (Rockwell) HCF and HSF modems, for example the Diamond SupraMax 56K USB |
 | `generic-v250` | A modem with the V.250 commands. Use it as the start of a new profile. |
 

@@ -38,6 +38,7 @@ set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
 
 add_library(mtr_core STATIC
 	src/agent.cpp
+	src/ari.cpp
 	src/files.cpp
 	src/json.cpp
 	src/modem.cpp
@@ -102,7 +103,8 @@ endif()
 
 if(MTR_TESTS)
 	enable_testing()
-	add_executable(mtr_tests tests/test_main.cpp tests/fake_modem.cpp)
+	add_executable(mtr_tests tests/test_main.cpp tests/fake_modem.cpp
+		tests/fake_ari.cpp)
 	target_link_libraries(mtr_tests PRIVATE mtr_core)
 	add_test(NAME mtr_tests COMMAND mtr_tests)
 	set_tests_properties(mtr_tests PROPERTIES TIMEOUT 300)

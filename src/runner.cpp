@@ -4,6 +4,7 @@
 // runner.cpp - the test runner (runner.h).
 #include "runner.h"
 
+#include "ari.h"
 #include "files.h"
 #include "options.h"
 #include "version.h"
@@ -91,18 +92,18 @@ std::string upper(std::string s)
 // Use the port port_spec.
 LocalEnd::LocalEnd(const std::string &port_spec, const std::string &name,
 		   Modem::LogFn log)
-	: agent_(port_spec), name_(name)
+	: agent_(make_agent(port_spec)), name_(name)
 {
-	agent_.set_name(name);
-	agent_.set_log(log);
-	agent_.modem();
+	agent_->set_name(name);
+	agent_->set_log(log);
+	agent_->start();
 }
 
 // Obey the request op with the arguments args.
 Json LocalEnd::call(const std::string &op, Json args)
 {
 	args["op"] = op;
-	Json r = agent_.reply_to(args, true);
+	Json r = agent_->reply_to(args, true);
 	if (!r.get("ok").as_bool())
 		throw std::runtime_error(name_ + ": " + op + ": " +
 					 r.get("error").as_string());
@@ -173,6 +174,10 @@ Json Runner::probe()
 	} ends[] = {{"dmodem", &dm_, &dm_profile_}, {"hw", &hw_, &hw_profile_}};
 	for (auto &e : ends) {
 		Json answers = Json::array();
+		if (!profile_has_at(*e.profile)) {
+			out[e.name] = answers;
+			continue;
+		}
 		Json cmds = e.profile->get("probe");
 		if (!cmds.is_array())
 			cmds = Json(std::vector<std::string>{"ATI0", "ATI3",
@@ -194,8 +199,13 @@ Json Runner::probe()
 }
 
 // Make sure that the modem is in command mode.
-void Runner::make_ready(End &end)
+void Runner::make_ready(End &end, const Json &profile)
 {
+	if (!profile_has_at(profile)) {
+		// (no command mode: end a call that stayed open)
+		end.call("hangup");
+		return;
+	}
 	end.call("flush");
 	Json a = Json::object();
 	a["cmd"] = "AT";
@@ -212,6 +222,8 @@ Json Runner::setup(End &end, const Json &profile, const std::string &mode,
 		   const Json &extra)
 {
 	Json failed = Json::array();
+	if (!profile_has_at(profile))
+		return failed;
 	std::vector<std::string> cmds;
 	for (const auto &c : profile.get("init").items())
 		cmds.push_back(c.as_string());
@@ -300,6 +312,10 @@ void Runner::diagnostics(Json &res)
 	} ends[] = {{"dmodem", &dm_, &dm_profile_}, {"hw", &hw_, &hw_profile_}};
 	for (auto &e : ends) {
 		Json out = Json::array();
+		if (!profile_has_at(*e.profile)) {
+			d[e.name] = out;
+			continue;
+		}
 		for (const auto &cmd : e.profile->get("diag").items()) {
 			Json a = Json::object();
 			a["cmd"] = cmd.as_string();
@@ -398,16 +414,25 @@ Json Runner::run_case(const Json &c, int run)
 		End *end;
 		const Json *profile;
 	} ends[] = {{"dmodem", &dm_, &dm_profile_}, {"hw", &hw_, &hw_profile_}};
-	for (auto &e : ends)
-		if (e.profile->get("modes").get(mode).size() == 0) {
+	for (auto &e : ends) {
+		if (!e.profile->get("modes").get(mode).is_array()) {
 			res["verdict"] = "skipped";
 			res["reason"] = std::string("the ") + e.name +
 					" profile has no mode " + mode;
 			return res;
 		}
+		bool dials = (caller == "hw") == (std::string(e.name) == "hw");
+		if (dials && !profile_has_at(*e.profile)) {
+			res["verdict"] = "skipped";
+			res["reason"] = std::string("the ") + e.name +
+					" profile cannot dial (no AT command "
+					"port)";
+			return res;
+		}
+	}
 	try {
 		for (auto &e : ends) {
-			make_ready(*e.end);
+			make_ready(*e.end, *e.profile);
 			Json bad = setup(*e.end, *e.profile, mode,
 					 c.get(std::string(e.name) + "_extra"));
 			if (bad.size())
@@ -597,26 +622,54 @@ void load_files(const RunConfig &cfg, Json &profiles, Json &matrix)
 	matrix = load_json(cfg.matrix_path, default_matrix());
 }
 
+// True if the profile has an AT command port.
+bool profile_has_at(const Json &profile)
+{
+	const Json &at = profile.get("at");
+	return at.is_null() || at.as_bool();
+}
+
+// The name of the D-Modem profile of cfg.
+std::string dmodem_profile_name(const RunConfig &cfg)
+{
+	if (cfg.dmodem_profile == "dmodem" &&
+	    cfg.dmodem.compare(0, 6, "ari://") == 0)
+		return "dmodem-ari";
+	return cfg.dmodem_profile;
+}
+
 // Check cfg against the selected cases and the profiles.
 std::string check_config(const RunConfig &cfg, const Json &profiles,
 			 const Json &cases)
 {
-	if (cfg.dmodem.empty() || cfg.agent.empty() == cfg.hw_port.empty())
-		return "give the D-Modem port, and the agent or the port of "
-		       "the physical modem";
+	if (cfg.dmodem.empty() == cfg.dmodem_agent.empty() ||
+	    cfg.agent.empty() == cfg.hw_port.empty())
+		return "give the D-Modem port or the D-Modem agent, and the "
+		       "agent or the port of the physical modem";
+	std::string dm_name = dmodem_profile_name(cfg);
+	for (const auto &p : {dm_name, cfg.hw_profile})
+		if (!profiles.get(p).is_object())
+			return "no profile " + p;
+	bool dm_at = profile_has_at(profiles.get(dm_name));
+	if (!dm_at && cfg.probe)
+		return "the profile " + dm_name + " has no AT command port to "
+		       "probe";
+	if (dm_at && cfg.dmodem.compare(0, 6, "ari://") == 0)
+		return "an ari:// end has no AT command port: use a profile "
+		       "with \"at\": false (dmodem-ari)";
 	if (!cfg.probe)
 		for (const auto &c : cases.items()) {
 			std::string caller = c.get("caller").as_string("hw");
 			if (caller == "hw" && cfg.settings.dial_dmodem.empty())
 				return "give the number that the physical modem "
 				       "dials (--dial-dmodem)";
-			if (caller != "hw" && cfg.settings.dial_hw.empty())
+			// (with no AT port, D-Modem cannot dial: the case
+			// is skipped)
+			if (caller != "hw" && dm_at &&
+			    cfg.settings.dial_hw.empty())
 				return "give the number or SIP URI that D-Modem "
 				       "dials (--dial-hw)";
 		}
-	for (const auto &p : {cfg.dmodem_profile, cfg.hw_profile})
-		if (!profiles.get(p).is_object())
-			return "no profile " + p;
 	return std::string();
 }
 
@@ -640,9 +693,28 @@ int run_matrix(const RunConfig &cfg, const RunEvents &ev)
 		say("error: " + bad);
 		return 2;
 	}
+	std::string dm_name = dmodem_profile_name(cfg);
 	std::unique_ptr<End> dm, hw;
 	try {
-		dm.reset(new LocalEnd(cfg.dmodem, "dmodem", ev.transcript));
+		if (!cfg.dmodem_agent.empty()) {
+			RemoteEnd *r = new RemoteEnd(cfg.dmodem_agent, "dmodem",
+						     cfg.token);
+			dm.reset(r);
+			bool ari = r->hello().get("end").as_string() ==
+				   "dmodem-ari";
+			if (ari && profile_has_at(profiles.get(dm_name)))
+				throw std::runtime_error(
+					"the D-Modem agent is a dmodem-ari end: "
+					"use a profile with \"at\": false");
+			if (!ari && !profile_has_at(profiles.get(dm_name)))
+				throw std::runtime_error(
+					"the profile " + dm_name + " has "
+					"\"at\": false, but the D-Modem agent "
+					"is not a dmodem-ari end");
+		} else {
+			dm.reset(new LocalEnd(cfg.dmodem, "dmodem",
+					      ev.transcript));
+		}
 		if (!cfg.agent.empty())
 			hw.reset(new RemoteEnd(cfg.agent, "hw", cfg.token));
 		else
@@ -651,7 +723,7 @@ int run_matrix(const RunConfig &cfg, const RunEvents &ev)
 		say(std::string("error: ") + e.what());
 		return 1;
 	}
-	Runner runner(*dm, *hw, profiles.get(cfg.dmodem_profile),
+	Runner runner(*dm, *hw, profiles.get(dm_name),
 		      profiles.get(cfg.hw_profile), cfg.settings);
 
 	std::string out = cfg.out;
@@ -664,7 +736,8 @@ int run_matrix(const RunConfig &cfg, const RunEvents &ev)
 	Json meta = Json::object();
 	meta["date"] = local_time("%Y-%m-%d %H:%M:%S");
 	meta["program"] = std::string("modem-test-runner ") + MTR_VERSION;
-	meta["dmodem"] = cfg.dmodem;
+	meta["dmodem"] = cfg.dmodem.empty() ? cfg.dmodem_agent : cfg.dmodem;
+	meta["dmodem_profile"] = dm_name;
 	meta["hw"] = cfg.agent.empty() ? cfg.hw_port : cfg.agent;
 	meta["hw_profile"] = cfg.hw_profile;
 
@@ -744,8 +817,11 @@ int run_main(int argc, char **argv)
 		    "Run the test matrix: D-Modem (dmodemd's pty) against a "
 		    "physical modem (through 'mtr agent', or on a port of this "
 		    "machine).");
-	opt.add("dmodem", "", "the pty of dmodemd (/dev/ttyDM0), or a COM "
-			      "port or tcp://host:port");
+	opt.add("dmodem", "", "the pty of dmodemd (/dev/ttyDM0), a COM "
+			      "port or tcp://host:port; or ari://host:port, "
+			      "where dmodem-ari sends its calls");
+	opt.add("dmodem-agent", "", "host:port of 'mtr agent' for D-Modem "
+				    "(instead of --dmodem)");
 	opt.add("agent", "", "host:port of 'mtr agent'");
 	opt.add("hw-port", "", "the serial port of a physical modem on this "
 			       "machine (instead of --agent)");
@@ -781,6 +857,7 @@ int run_main(int argc, char **argv)
 
 	RunConfig cfg;
 	cfg.dmodem = opt.get("dmodem");
+	cfg.dmodem_agent = opt.get("dmodem-agent");
 	cfg.agent = opt.get("agent");
 	cfg.hw_port = opt.get("hw-port");
 	cfg.token = opt.get("token");

@@ -18,6 +18,21 @@ Agent::Agent(std::string port_spec, std::string token)
 {
 }
 
+// Close the port.
+Agent::~Agent() = default;
+
+// Open the port now.
+void Agent::start()
+{
+	modem();
+}
+
+// Open the port of the modem.
+std::unique_ptr<Port> Agent::open()
+{
+	return open_port(port_spec_);
+}
+
 // Set the function that gets each transcript line.
 void Agent::set_log(Modem::LogFn log)
 {
@@ -30,7 +45,7 @@ void Agent::set_log(Modem::LogFn log)
 Modem &Agent::modem()
 {
 	if (!modem_) {
-		modem_.reset(new Modem(open_port(port_spec_), name_, log_));
+		modem_.reset(new Modem(open(), name_, log_));
 		modem_->note('#', "port " + port_spec_ + " open");
 	}
 	return *modem_;
@@ -260,7 +275,8 @@ int agent_main(int argc, char **argv)
 		    "Operate the physical modem on this machine for "
 		    "'mtr run' on the machine of dmodemd.");
 	opt.add("port", "", "the serial port of the modem: COM3, "
-			    "/dev/ttyUSB0, COM3,57600 or tcp://host:port");
+			    "/dev/ttyUSB0, COM3,57600 or tcp://host:port; or "
+			    "ari://host:port, where dmodem-ari sends its calls");
 	opt.add("listen", "127.0.0.1:7356",
 		"the TCP address for 'mtr run' (0.0.0.0:7356 accepts other "
 		"machines)");
@@ -275,7 +291,16 @@ int agent_main(int argc, char **argv)
 
 	std::string log_file = opt.get("log");
 	bool verbose = opt.is_set("verbose");
-	Agent agent(opt.get("port"), opt.get("token"));
+	std::unique_ptr<Agent> made;
+	try {
+		// (the port opens at the first request; an ari:// end
+		// listens now)
+		made = make_agent(opt.get("port"), opt.get("token"));
+	} catch (const std::exception &e) {
+		fprintf(stderr, "mtr agent: %s\n", e.what());
+		return 1;
+	}
+	Agent &agent = *made;
 	agent.set_log([log_file, verbose](const std::string &entry) {
 		if (verbose) {
 			printf("%s\n", entry.c_str());

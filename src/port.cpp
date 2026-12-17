@@ -27,39 +27,16 @@ namespace mtr {
 namespace {
 
 // A raw TCP connection that operates as a serial port.
-class TcpPort : public Port {
+class TcpPort : public SocketPort {
 public:
 	// Connect to "host:port".
-	explicit TcpPort(const std::string &address)
+	explicit TcpPort(const std::string &address) : SocketPort(bad_sock)
 	{
 		std::string host;
 		int port = 0;
 		split_host_port(address, "127.0.0.1", host, port);
 		s_ = tcp_connect(host, port, 10);
 	}
-
-	// Close the connection.
-	~TcpPort() override { sock_close(s_); }
-
-	// Read up to n bytes, with a wait of up to timeout seconds.
-	size_t read(uint8_t *buf, size_t n, double timeout) override
-	{
-		if (!sock_wait(s_, timeout < 0 ? 0 : timeout))
-			return 0;
-		size_t got = sock_recv(s_, buf, n);
-		if (got == 0)
-			throw std::runtime_error("the TCP port closed");
-		return got;
-	}
-
-	// Write all of the n bytes.
-	void write(const uint8_t *buf, size_t n) override
-	{
-		sock_send_all(s_, buf, n);
-	}
-
-private:
-	sock_t s_;
 };
 
 #ifdef _WIN32
@@ -282,6 +259,29 @@ private:
 #endif
 
 } // namespace
+
+// Close the connection.
+SocketPort::~SocketPort()
+{
+	sock_close(s_);
+}
+
+// Read up to n bytes, with a wait of up to timeout seconds.
+size_t SocketPort::read(uint8_t *buf, size_t n, double timeout)
+{
+	if (!sock_wait(s_, timeout < 0 ? 0 : timeout))
+		return 0;
+	size_t got = sock_recv(s_, buf, n);
+	if (got == 0)
+		throw std::runtime_error("the TCP port closed");
+	return got;
+}
+
+// Write all of the n bytes.
+void SocketPort::write(const uint8_t *buf, size_t n)
+{
+	sock_send_all(s_, buf, n);
+}
 
 // Open the port that spec names.
 std::unique_ptr<Port> open_port(const std::string &spec)
