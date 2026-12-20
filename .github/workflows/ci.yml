@@ -18,7 +18,7 @@ jobs:
   linux:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
 
       - name: Packages
         run: sudo apt-get update -q && sudo apt-get install -y -q cmake ninja-build python3
@@ -64,7 +64,7 @@ jobs:
       # clang-retro/mfc: the commit that mtr-gui is built with
       MFC_COMMIT: 7ffcf2512cb04a60559dde11000e5168241c2701
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
 
       - name: Packages
         run: sudo apt-get update -q && sudo apt-get install -y -q cmake ninja-build wine wine64
@@ -98,38 +98,44 @@ jobs:
 
       # (Windows 98 SE: no W functions; NT 4.0 refuses only the 9x
       # subsystem version 4.10)
-      - name: Imports (98 SE, NT 4.0)
+      - name: Imports (98 SE)
         if: matrix.target == 'win98'
-        run: |
-          check=$(find "$CLANG_RETRO/share" -name check-imports.py | head -1)
-          [ -n "$check" ] || { echo "no check-imports.py in $CLANG_RETRO"; exit 1; }
-          python3 $check build-win/mtr.exe
-          out=$(python3 $check --nt 4.0 build-win/mtr.exe || true)
-          echo "$out"
-          if echo "$out" | grep "error:" | grep -v "subsystem version"; then
-            exit 1
-          fi
-          # (mtr-gui: MFC's OLE control code imports some W functions,
-          # which Windows 9x has as stubs.  The program loads, and does
-          # not use that code.)
-          out=$(python3 $check build-win/mtr-gui.exe || true)
-          echo "$out"
-          if echo "$out" | grep "error:" | grep -v "only has as a stub"; then
-            exit 1
-          fi
+        uses: D-Modem/.github/actions/check-imports@main
+        with:
+          files: build-win/mtr.exe
+
+      - name: Imports (NT 4.0)
+        if: matrix.target == 'win98'
+        uses: D-Modem/.github/actions/check-imports@main
+        with:
+          files: build-win/mtr.exe
+          nt: "4.0"
+          ignore: subsystem version
+
+      # (mtr-gui: MFC's OLE control code imports some W functions,
+      # which Windows 9x has as stubs.  The program loads, and does
+      # not use that code.)
+      - name: Imports (98 SE, mtr-gui)
+        if: matrix.target == 'win98'
+        uses: D-Modem/.github/actions/check-imports@main
+        with:
+          files: build-win/mtr-gui.exe
+          ignore: only has as a stub
 
       # (Windows 95 and NT 4.0: picolibc, no msvcrt.dll)
-      - name: Imports (95, NT 4.0)
+      - name: Imports (95)
         if: matrix.target == 'win32-picolibc'
-        run: |
-          check=$(find "$CLANG_RETRO/share" -name check-imports.py | head -1)
-          [ -n "$check" ] || { echo "no check-imports.py in $CLANG_RETRO"; exit 1; }
-          python3 $check build-win/mtr.exe
-          python3 $check --nt 4.0 build-win/mtr.exe
-          if $CLANG_RETRO/bin/llvm-objdump -p build-win/mtr.exe |
-              grep -i "DLL Name: msvcrt"; then
-            exit 1
-          fi
+        uses: D-Modem/.github/actions/check-imports@main
+        with:
+          files: build-win/mtr.exe
+          forbid-dlls: msvcrt
+
+      - name: Imports (NT 4.0)
+        if: matrix.target == 'win32-picolibc'
+        uses: D-Modem/.github/actions/check-imports@main
+        with:
+          files: build-win/mtr.exe
+          nt: "4.0"
 
       - name: Tests (Wine)
         if: matrix.tests
