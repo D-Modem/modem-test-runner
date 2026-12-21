@@ -25,10 +25,10 @@ The comments at the top of the `Makefile` tell about all settings.
 
 ## Windows, with clang-retro
 
-Use the toolchain of [clang-retro](https://github.com/clang-retro/dos-sdk).
+Use the toolchain of [clang-retro](https://github.com/clang-retro/toolchain).
 D-Modem uses the same toolchain for its Windows builds.
 
-1. Get the toolchain package (in a checkout of `clang-retro/dos-sdk`):
+1. Get the toolchain package (in a checkout of `clang-retro/toolchain`):
 
        packaging/get-toolchain.sh /opt/clang-retro
 
