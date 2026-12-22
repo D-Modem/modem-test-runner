@@ -69,10 +69,11 @@ jobs:
       - name: Packages
         run: sudo apt-get update -q && sudo apt-get install -y -q cmake ninja-build wine wine64
 
-      # clang-retro's toolchain package (the nightly), unpacked to
-      # $CLANG_RETRO.  The action is pinned to a commit of dos-sdk's main,
+      # clang-retro's toolchain package (the nightly release of
+      # clang-retro/toolchain), unpacked to $CLANG_RETRO.  The action is
+      # pinned to a commit of clang-retro/toolchain's main,
       # the same commit as in D-Modem's CI.
-      - uses: clang-retro/dos-sdk/.github/actions/setup-toolchain@73caa2d7bb4cf255188f0b4f952cdc3fdf4afa90 # main
+      - uses: clang-retro/toolchain/.github/actions/setup-toolchain@9e9182ac8db484b51b75c1612467c4b95bbe2cac # main
 
       # (clang-retro's MFC, for mtr-gui: the static libraries only)
       - name: MFC
