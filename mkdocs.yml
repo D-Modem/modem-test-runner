@@ -1,0 +1,12 @@
+INHERIT: .site/mkdocs-base.yml
+# The modem-test-runner site, https://d-modem.github.io/modem-test-runner/: the README and docs/ with
+# the shared theme and workflow of brand (docs/sites.md of brand). The site is
+# built from a copy of docs/ (.site/docs), with the README as the home page.
+site_name: D-Modem modem-test-runner
+site_description: "Tests D-Modem against a physical modem on a different machine, and writes a report"
+site_url: https://d-modem.github.io/modem-test-runner/
+repo_url: https://github.com/D-Modem/modem-test-runner
+repo_name: D-Modem/modem-test-runner
+docs_dir: .site/docs
+extra:
+  repo: modem-test-runner
