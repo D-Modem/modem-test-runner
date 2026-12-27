@@ -3,3 +3,5 @@ build-*/
 mtr-*/
 test-out-*/
 __pycache__/
+.site/
+site/
